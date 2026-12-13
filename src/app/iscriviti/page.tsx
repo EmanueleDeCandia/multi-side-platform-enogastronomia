@@ -18,6 +18,7 @@ function RegisterForm() {
     status: 'idle' | 'checking' | 'valid' | 'invalid';
     referrerName?: string;
     message?: string;
+    campaign?: { name: string; kindLabel: string; acceptsInvites: boolean } | null;
   }>({ status: 'idle' });
   const viaLink = Boolean(params.get('ref'));
 
@@ -35,12 +36,15 @@ function RegisterForm() {
     }
     setCodeState({ status: 'checking' });
     const timer = setTimeout(() => {
-      api<{ valid: boolean; referrerName?: string; reason?: string }>(
-        `/api/referral/code/${encodeURIComponent(value)}`,
-      )
+      api<{
+        valid: boolean;
+        referrerName?: string;
+        reason?: string;
+        campaign?: { name: string; kindLabel: string; acceptsInvites: boolean } | null;
+      }>(`/api/referral/code/${encodeURIComponent(value)}`)
         .then((d) =>
           d.valid
-            ? setCodeState({ status: 'valid', referrerName: d.referrerName })
+            ? setCodeState({ status: 'valid', referrerName: d.referrerName, campaign: d.campaign ?? null })
             : setCodeState({ status: 'invalid', message: d.reason ?? 'codice non riconosciuto' }),
         )
         .catch((e: Error) => setCodeState({ status: 'invalid', message: e.message }));
@@ -115,7 +119,21 @@ function RegisterForm() {
                 ) : null}
                 {codeState.status === 'valid' ? (
                   <div className="notice ok" style={{ marginTop: 8 }}>
-                    Invitato da <b>{codeState.referrerName}</b>: il referral sarà collegato al tuo account.
+                    {codeState.campaign ? (
+                      <>
+                        Codice campagna <b>{codeState.campaign.kindLabel}</b> — {codeState.campaign.name},
+                        referente <b>{codeState.referrerName}</b>. Il referral sarà collegato al tuo account.
+                        {!codeState.campaign.acceptsInvites ? (
+                          <div className="t-meta" style={{ marginTop: 4 }}>
+                            Campagna conclusa o in pausa: l’iscrizione resta valida ma il premio potrebbe non essere erogato.
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        Invitato da <b>{codeState.referrerName}</b>: il referral sarà collegato al tuo account.
+                      </>
+                    )}
                   </div>
                 ) : null}
                 {codeState.status === 'invalid' ? (

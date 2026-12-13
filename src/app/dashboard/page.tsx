@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { api } from '@/lib/client';
 import QrCode from '@/components/QrCode';
 import VenueStaffPanel from '@/components/VenueStaffPanel';
+import VenueCampaignPanel from '@/components/VenueCampaignPanel';
 
 interface Venue {
   id: string;
@@ -762,6 +763,8 @@ export default function DashboardPage() {
             </div>
 
             <VenueStaffPanel venueId={venueId} />
+
+            <VenueCampaignPanel venueId={venueId} />
 
             <div className="panel">
               <div className="panel-head"><h3>Valida voucher cliente (scanner)</h3></div>

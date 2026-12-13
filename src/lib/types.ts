@@ -102,6 +102,31 @@ export type ReferralValidationSource = 'vote' | 'ugc' | 'vip_invite';
 /** Come è nata l'attribuzione: link, codice digitato, claim post-iscrizione, staff in struttura. */
 export type AttributionMethod = 'link' | 'manual' | 'claim' | 'staff';
 
+/**
+ * MF-07: campagna di acquisizione con codice dedicato, budget sconti e cap premi.
+ * Tipologie: spettacolo, festival, evento ancillare, esperienza cantine, hotel partner.
+ */
+export type CampaignKind = 'show' | 'festival' | 'ancillary_event' | 'winery' | 'hotel_partner';
+
+export interface Campaign {
+  id: string;
+  /** Codice dedicato (stesso alfabeto dei codici invito, normalizzato). */
+  code: string;
+  name: string;
+  kind: CampaignKind;
+  /** Chi riceve l'attribuzione degli inviti (ambassador, struttura, chef). */
+  referrer_user_id: string;
+  venue_id: string | null;
+  starts_at: string;
+  ends_at: string;
+  /** Budget in euro di sconti erogabili dalla campagna. */
+  budget_eur: number;
+  /** Numero massimo di premi emessi dalla campagna. */
+  reward_cap: number;
+  status: 'active' | 'paused';
+  created_at: string;
+}
+
 export interface ReferralEdge {
   id: string;
   referrer_id: string;
@@ -123,6 +148,8 @@ export interface ReferralEdge {
   converted_at: string | null;
   /** MF-03: struttura in cui è avvenuta l'attribuzione in presenza. */
   attributed_venue_id: string | null;
+  /** MF-07: campagna di acquisizione che ha portato l'invito. */
+  campaign_id: string | null;
 }
 
 /** Sfida di Variazione lanciata da una struttura su una propria ricetta (§3.2). */
@@ -207,6 +234,8 @@ export interface RewardVoucher {
   expires_at: string | null;
   used_on_booking_id: string | null;
   value_pct: number;
+  /** MF-07: campagna che ha finanziato il premio (null = circuito organico). */
+  campaign_id: string | null;
 }
 
 export interface UgcVariation {
@@ -315,7 +344,11 @@ export interface MarketingEvent {
     | 'voucher_redeemed'
     | 'voucher_expired'
     | 'booking_created'
-    | 'booking_attributed';
+    | 'booking_attributed'
+    | 'campaign_created'
+    | 'campaign_updated'
+    | 'campaign_cap_reached'
+    | 'campaign_budget_exhausted';
   user_id: string | null;
   code: string | null;
   channel: AttributionMethod | null;
@@ -330,6 +363,7 @@ export interface DbState {
   recipes: Recipe[];
   votes: Vote[];
   referralEdges: ReferralEdge[];
+  campaigns: Campaign[];
   badges: Badge[];
   vouchers: RewardVoucher[];
   ugcVariations: UgcVariation[];

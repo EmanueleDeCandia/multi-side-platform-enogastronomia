@@ -14,8 +14,39 @@ interface ChannelRow {
   conversionRate: number;
 }
 
+interface CampaignRow {
+  id: string;
+  code: string;
+  name: string;
+  kind: string;
+  kind_label: string;
+  state: 'active' | 'paused' | 'ended' | 'exhausted';
+  referrer: { id: string; name: string } | null;
+  invites: number;
+  validated: number;
+  bookings: number;
+  revenue: number;
+  conversionRate: number;
+  rewardIssued: number;
+  rewardCap: number;
+  budgetEur: number;
+  budgetUsed: number;
+  budgetLeft: number;
+  ends_at: string;
+}
+
 interface Metrics {
   channels: ChannelRow[];
+  campaigns: CampaignRow[];
+  campaignTotals: {
+    invites: number;
+    validated: number;
+    bookings: number;
+    revenue: number;
+    rewardIssued: number;
+    budgetEur: number;
+    budgetUsed: number;
+  };
   series: Array<{ date: string; invites: number; validated: number; bookings: number }>;
   events: {
     total: number;
@@ -60,6 +91,17 @@ const EVENT_LABEL: Record<string, string> = {
   voucher_expired: 'Premio scaduto',
   booking_created: 'Prenotazione',
   booking_attributed: 'Prenotazione attribuita',
+  campaign_created: 'Campagna creata',
+  campaign_updated: 'Campagna aggiornata',
+  campaign_cap_reached: 'Cap premi raggiunto',
+  campaign_budget_exhausted: 'Budget campagna esaurito',
+};
+
+const CAMPAIGN_STATE: Record<string, string> = {
+  active: 'Attiva',
+  paused: 'In pausa',
+  ended: 'Conclusa',
+  exhausted: 'Esaurita',
 };
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -68,6 +110,7 @@ export default function MarketingPage() {
   const [data, setData] = useState<Metrics | null>(null);
   const [error, setError] = useState('');
   const [channel, setChannel] = useState<string>('all');
+  const [campaignId, setCampaignId] = useState<string>('all');
 
   useEffect(() => {
     api<{ metrics: Metrics }>('/api/referral/metrics')
@@ -93,15 +136,24 @@ export default function MarketingPage() {
   if (!data) return <section className="section"><div className="wrap">Carico le metriche…</div></section>;
 
   const selected = channel === 'all' ? null : data.channels.find((c) => c.channel === channel) ?? null;
-  const totals = selected
+  const campaign = campaignId === 'all' ? null : data.campaigns.find((c) => c.id === campaignId) ?? null;
+  const totals = campaign
     ? {
-        invites: selected.invites,
-        validated: selected.validated,
-        bookings: selected.bookings,
-        revenue: selected.revenue,
-        conversionRate: selected.conversionRate,
+        invites: campaign.invites,
+        validated: campaign.validated,
+        bookings: campaign.bookings,
+        revenue: campaign.revenue,
+        conversionRate: campaign.conversionRate,
       }
-    : data.totals;
+    : selected
+      ? {
+          invites: selected.invites,
+          validated: selected.validated,
+          bookings: selected.bookings,
+          revenue: selected.revenue,
+          conversionRate: selected.conversionRate,
+        }
+      : data.totals;
 
   return (
     <section className="section">
@@ -170,6 +222,78 @@ export default function MarketingPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        <div className="panel" style={{ marginBottom: 16 }}>
+          <div className="panel-head"><h3>Per campagna</h3></div>
+          <div className="panel-body">
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+              <button
+                className={`btn small ${campaignId === 'all' ? 'primary' : ''}`}
+                onClick={() => setCampaignId('all')}
+              >
+                Tutte le campagne
+              </button>
+              {data.campaigns.map((c) => (
+                <button
+                  key={c.id}
+                  className={`btn small ${campaignId === c.id ? 'primary' : ''}`}
+                  onClick={() => setCampaignId(c.id)}
+                >
+                  {c.code} · {c.name}
+                </button>
+              ))}
+            </div>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Campagna</th>
+                  <th>Codice</th>
+                  <th>Inviti</th>
+                  <th>Validati</th>
+                  <th>Pren.</th>
+                  <th>€ attribuiti</th>
+                  <th>Premi / cap</th>
+                  <th>Budget</th>
+                  <th>Stato</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.campaigns.map((c) => {
+                  const pct = c.budgetEur > 0 ? Math.min(100, Math.round((c.budgetUsed / c.budgetEur) * 100)) : 0;
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <b>{c.name}</b>
+                        <div className="t-meta">{c.kind_label} · ref. {c.referrer?.name ?? '—'}</div>
+                      </td>
+                      <td className="mono">{c.code}</td>
+                      <td>{c.invites}</td>
+                      <td>{c.validated}</td>
+                      <td>{c.bookings}</td>
+                      <td>€ {c.revenue}</td>
+                      <td>{c.rewardIssued} / {c.rewardCap}</td>
+                      <td>
+                        <div className="t-meta">€ {c.budgetUsed} / {c.budgetEur}</div>
+                        <div style={{ height: 8, background: 'var(--paper-2)', border: '2px solid var(--ink)', marginTop: 2 }}>
+                          <div style={{ height: '100%', width: `${pct}%`, background: pct >= 90 ? 'var(--red)' : 'var(--cyan)' }} />
+                        </div>
+                      </td>
+                      <td>{CAMPAIGN_STATE[c.state] ?? c.state}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {data.campaigns.length === 0 ? (
+              <div className="empty">Nessuna campagna: creala dalla dashboard della struttura.</div>
+            ) : null}
+            <div className="t-meta" style={{ marginTop: 8 }}>
+              Totale campagne: {data.campaignTotals.invites} inviti · {data.campaignTotals.validated} validati ·{' '}
+              {data.campaignTotals.bookings} prenotazioni · € {data.campaignTotals.revenue} attribuiti ·{' '}
+              budget usato € {data.campaignTotals.budgetUsed} su € {data.campaignTotals.budgetEur}.
+            </div>
           </div>
         </div>
 

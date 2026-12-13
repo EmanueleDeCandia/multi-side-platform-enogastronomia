@@ -98,6 +98,22 @@ Oltre ai premi tangibili (sconti e pernottamenti), il sistema rilascia asset dig
   inviti → validati → convertiti → prenotazioni, serie di 14 giorni ed eventi di funnel **senza
   dati personali**.
 
+### 4.2-ter. Campagne con codice dedicato, budget e cap premi
+
+- **Codici dedicati**: spettacolo, festival, evento ancillare, esperienza cantine e hotel
+  partner hanno un codice proprio (es. `FESTA1`), distinto dai codici invito personali e
+  riconosciuto prima di questi. Il codice campagna funziona per iscrizione, claim
+  post-iscrizione e attribuzione staff, e attribuisce al referente della campagna.
+- **Budget e cap**: ogni campagna dichiara un budget di sconti in euro e un numero massimo
+  di premi. Il premio di benvenuto generato da un invito di campagna è addebitato alla
+  campagna: se cap o budget sono esauriti il premio non viene emesso (eventi di audit
+  `campaign_cap_reached` e `campaign_budget_exhausted`) e in prenotazione lo sconto non
+  supera mai il budget residuo.
+- **Governo**: creazione e pausa sono riservate alla struttura proprietaria o
+  all'organizzazione; il codice è unico anche rispetto ai codici invito.
+- **Misura**: la dashboard marketing affianca ai canali il confronto per campagna
+  (inviti, validati, prenotazioni, fatturato attribuito, premi su cap, budget usato).
+
 ### 4.3 Integrità, Anti-Frode e Tracciamento Grafo
 - Ogni invito genera un `referral_token` firmato crittograficamente.
 - La validazione dell'invito avviene esclusivamente quando l'invitato completa la registrazione verificata (OTP/Email) ed esprime un voto valido o pubblica un contenuto UGC.

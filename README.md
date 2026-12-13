@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 116 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, client)
+npm test           # 133 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, wave2, client)
 npm run typecheck
 npm run build
 ```
@@ -122,6 +122,23 @@ beneficio, con il **20% prioritario**.
 Endpoint aggiunti: `POST /api/referral/onsite`, `GET /api/venues/[id]/pin`,
 `POST /api/venues/[id]/attribution`, `GET /api/auth/demo-users` (solo id/nome/ruolo/tier/codice,
 nessuna email; `DEMO_MODE=0` ⇒ 404).
+
+### Campagne con codice dedicato (Wave 2 marketing)
+
+Ogni campagna ha un **codice dedicato** e una tipologia — spettacolo, festival, evento
+ancillare, esperienza cantine, hotel partner — con **budget sconti** e **cap premi**. Il
+codice campagna vale per iscrizione, claim e attribuzione staff e vince sul codice
+personale; il premio di benvenuto che ne deriva è addebitato alla campagna e si blocca
+quando cap o budget sono esauriti.
+
+- `GET /api/campaigns` — elenco con metriche (`?venue_id=`, `?mine=1`).
+- `POST /api/campaigns` — creazione riservata a struttura/organizzazione, codice unico anche rispetto ai codici invito.
+- `PATCH /api/campaigns/[id]` — pausa/ripresa, budget, cap, fine campagna.
+- `/marketing` — confronto campagne accanto ai canali, con barra del budget.
+- `/dashboard` — pannello della struttura per creare e mettere in pausa le campagne.
+
+Codici seed: `TEATR0` (spettacolo), `FESTA1` (festival), `EVENT0` (evento ancillare),
+`CANT1N` (esperienza cantine), `A1BERG` (hotel partner).
 
 ### Sfide di Variazione
 

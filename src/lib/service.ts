@@ -2,6 +2,8 @@
 
 import type {
   Badge,
+  Campaign,
+  CampaignKind,
   DbState,
   Recipe,
   ReferralEdge,
@@ -33,6 +35,7 @@ import {
   kFactor,
   MAX_ACCOUNTS_PER_DEVICE,
   maskName,
+  newCampaignCode,
   newId,
   newReferralCode,
   normalizeReferralCode,
@@ -71,6 +74,253 @@ export function findReferrerByCode(state: DbState, rawCode: string | null | unde
   return (
     state.users.find((u) => normalizeReferralCode(u.referral_code) === code) ?? null
   );
+}
+
+// ── MF-07: campagne con codice dedicato, budget e cap premi ──────────────────
+
+export const CAMPAIGN_KIND_LABELS: Record<CampaignKind, string> = {
+  show: 'Spettacolo',
+  festival: 'Festival',
+  ancillary_event: 'Evento ancillare',
+  winery: 'Esperienza cantine',
+  hotel_partner: 'Esperienza hotel partner',
+};
+
+export function findCampaignByCode(state: DbState, rawCode: string | null | undefined): Campaign | null {
+  const code = normalizeReferralCode(rawCode);
+  if (!code || code.length < 4) return null;
+  return state.campaigns.find((c) => normalizeReferralCode(c.code) === code) ?? null;
+}
+
+/**
+ * Risolve un codice digitato: prima le campagne (codici dedicati), poi i codici
+ * invito personali. Un codice campagna attribuisce al referrer della campagna.
+ */
+export function resolveCode(
+  state: DbState,
+  rawCode: string | null | undefined,
+): { referrer: User | null; campaign: Campaign | null } {
+  const campaign = findCampaignByCode(state, rawCode);
+  if (campaign) {
+    const referrer = state.users.find((u) => u.id === campaign.referrer_user_id) ?? null;
+    return { referrer, campaign };
+  }
+  return { referrer: findReferrerByCode(state, rawCode), campaign: null };
+}
+
+/** La campagna accetta nuovi inviti solo se attiva e dentro la finestra. */
+export function campaignAcceptsInvites(campaign: Campaign, at: Date = new Date()): boolean {
+  if (campaign.status !== 'active') return false;
+  const iso = at.toISOString();
+  return campaign.starts_at <= iso && iso <= campaign.ends_at;
+}
+
+/** Premio spendibile: la campagna ha ancora cap e budget disponibili. */
+export function campaignRewardRoom(state: DbState, campaignId: string | null) {
+  if (!campaignId) return { room: true as const, capLeft: Infinity, budgetLeft: Infinity };
+  const campaign = state.campaigns.find((c) => c.id === campaignId);
+  if (!campaign) return { room: false as const, reason: 'campagna non trovata', capLeft: 0, budgetLeft: 0 };
+  const issued = state.vouchers.filter((v) => v.campaign_id === campaign.id).length;
+  const spent = campaignBudgetUsed(state, campaign.id);
+  const capLeft = Math.max(0, campaign.reward_cap - issued);
+  const budgetLeft = Math.round((campaign.budget_eur - spent) * 100) / 100;
+  return { room: capLeft > 0 && budgetLeft > 0, campaign, capLeft, budgetLeft };
+}
+
+/** Budget consumato: sconti applicati dalle prenotazioni attribuite alla campagna. */
+export function campaignBudgetUsed(state: DbState, campaignId: string): number {
+  const edgeIds = new Set(
+    state.referralEdges.filter((e) => e.campaign_id === campaignId).map((e) => e.id),
+  );
+  const bookingIds = new Set(
+    state.experienceBookings
+      .filter((b) => b.status === 'booked' && b.referral_edge_id && edgeIds.has(b.referral_edge_id))
+      .map((b) => b.id),
+  );
+  const spent = state.accreditations
+    .filter((a) => bookingIds.has(a.booking_id))
+    .reduce((sum, a) => sum + a.discount_eur, 0);
+  return Math.round(spent * 100) / 100;
+}
+
+export interface CampaignMetrics {
+  id: string;
+  code: string;
+  name: string;
+  kind: CampaignKind;
+  kind_label: string;
+  status: Campaign['status'];
+  state: 'active' | 'paused' | 'ended' | 'exhausted';
+  venue_id: string | null;
+  referrer: { id: string; name: string } | null;
+  starts_at: string;
+  ends_at: string;
+  invites: number;
+  validated: number;
+  bookings: number;
+  revenue: number;
+  conversionRate: number;
+  rewardIssued: number;
+  rewardCap: number;
+  budgetEur: number;
+  budgetUsed: number;
+  budgetLeft: number;
+}
+
+export function campaignMetrics(state: DbState, campaign: Campaign): CampaignMetrics {
+  const edges = state.referralEdges.filter((e) => e.campaign_id === campaign.id);
+  const edgeIds = new Set(edges.map((e) => e.id));
+  const bookings = state.experienceBookings.filter(
+    (b) => b.status === 'booked' && b.referral_edge_id && edgeIds.has(b.referral_edge_id),
+  );
+  const revenue = Math.round(bookings.reduce((a, b) => a + b.amount_eur, 0) * 100) / 100;
+  const validated = edges.filter((e) => e.status === 'validated').length;
+  const rewardIssued = state.vouchers.filter((v) => v.campaign_id === campaign.id).length;
+  const budgetUsed = campaignBudgetUsed(state, campaign.id);
+  const budgetLeft = Math.round((campaign.budget_eur - budgetUsed) * 100) / 100;
+  const now = new Date().toISOString();
+  const stateLabel: CampaignMetrics['state'] =
+    campaign.status === 'paused' ? 'paused' : campaign.ends_at < now ? 'ended' : rewardIssued >= campaign.reward_cap || budgetLeft <= 0 ? 'exhausted' : 'active';
+  return {
+    id: campaign.id,
+    code: campaign.code,
+    name: campaign.name,
+    kind: campaign.kind,
+    kind_label: CAMPAIGN_KIND_LABELS[campaign.kind],
+    status: campaign.status,
+    state: stateLabel,
+    venue_id: campaign.venue_id,
+    referrer: (() => {
+      const u = state.users.find((x) => x.id === campaign.referrer_user_id);
+      return u ? { id: u.id, name: maskName(u.name) } : null;
+    })(),
+    starts_at: campaign.starts_at,
+    ends_at: campaign.ends_at,
+    invites: edges.length,
+    validated,
+    bookings: bookings.length,
+    revenue,
+    conversionRate: validated > 0 ? Math.round((bookings.length / validated) * 1000) / 10 : 0,
+    rewardIssued,
+    rewardCap: campaign.reward_cap,
+    budgetEur: campaign.budget_eur,
+    budgetUsed,
+    budgetLeft,
+  };
+}
+
+
+export function listCampaigns(state: DbState, filter?: { venueId?: string | null; ownerId?: string | null }): CampaignMetrics[] {
+  return state.campaigns
+    .filter((c) => {
+      if (filter?.venueId && c.venue_id !== filter.venueId) return false;
+      if (filter?.ownerId) {
+        const venue = state.venues.find((v) => v.id === c.venue_id);
+        const mine = c.referrer_user_id === filter.ownerId || venue?.owner_user_id === filter.ownerId;
+        if (!mine) return false;
+      }
+      return true;
+    })
+    .map((c) => campaignMetrics(state, c))
+    .sort((a, b) => b.revenue - a.revenue || b.invites - a.invites);
+}
+
+export interface CampaignInput {
+  name: string;
+  kind: CampaignKind;
+  code?: string;
+  venueId?: string | null;
+  referrerUserId?: string | null;
+  startsAt?: string;
+  endsAt?: string;
+  budgetEur: number;
+  rewardCap: number;
+}
+
+/** Creazione campagna: codice dedicato unico, budget e cap obbligatori. */
+export function createCampaign(
+  state: DbState,
+  actor: User,
+  input: CampaignInput,
+): { ok: true; campaign: Campaign } | { ok: false; reason: string } {
+  const name = input.name.trim();
+  if (name.length < 3) return { ok: false, reason: 'nome campagna troppo corto' };
+  if (!CAMPAIGN_KIND_LABELS[input.kind]) return { ok: false, reason: 'tipologia campagna non valida' };
+  if (!(input.budgetEur > 0)) return { ok: false, reason: 'budget campagna obbligatorio e maggiore di zero' };
+  if (!(input.rewardCap > 0)) return { ok: false, reason: 'cap premi obbligatorio e maggiore di zero' };
+  const venue = input.venueId ? state.venues.find((v) => v.id === input.venueId) ?? null : null;
+  if (input.venueId && !venue) return { ok: false, reason: 'struttura non trovata' };
+  if (actor.role !== 'admin' && (!venue || venue.owner_user_id !== actor.id)) {
+    return { ok: false, reason: 'campagne riservate alla struttura o all’organizzazione' };
+  }
+  const referrerId = input.referrerUserId ?? actor.id;
+  const referrer = state.users.find((u) => u.id === referrerId);
+  if (!referrer) return { ok: false, reason: 'referrer della campagna non trovato' };
+  if (input.referrerUserId && actor.role !== 'admin' && referrerId !== actor.id) {
+    return { ok: false, reason: 'puoi attribuire la campagna solo a te stesso' };
+  }
+  const taken = [...state.users.map((u) => u.referral_code), ...state.campaigns.map((c) => c.code)];
+  const code = normalizeReferralCode(input.code) || newCampaignCode(taken);
+  if (code.length < 4) return { ok: false, reason: 'codice campagna troppo corto' };
+  if (taken.some((c) => normalizeReferralCode(c) === code)) {
+    return { ok: false, reason: 'codice già in uso (invito o campagna)' };
+  }
+  const now = new Date();
+  const startsAt = input.startsAt ?? now.toISOString();
+  const endsAt = input.endsAt ?? addDays(now, 90);
+  if (startsAt >= endsAt) return { ok: false, reason: 'la fine campagna deve seguire l’inizio' };
+  const campaign: Campaign = {
+    id: newId('cmp'),
+    code,
+    name,
+    kind: input.kind,
+    referrer_user_id: referrer.id,
+    venue_id: venue?.id ?? null,
+    starts_at: startsAt,
+    ends_at: endsAt,
+    budget_eur: Math.round(input.budgetEur * 100) / 100,
+    reward_cap: Math.round(input.rewardCap),
+    status: 'active',
+    created_at: now.toISOString(),
+  };
+  state.campaigns.push(campaign);
+  logEvent(state, 'campaign_created', {
+    userId: actor.id,
+    code: campaign.code,
+    meta: { campaign_id: campaign.id, kind: campaign.kind, budget_eur: campaign.budget_eur, reward_cap: campaign.reward_cap },
+  });
+  persistSoon(state);
+  return { ok: true, campaign };
+}
+
+export function updateCampaign(
+  state: DbState,
+  actor: User,
+  campaignId: string,
+  patch: { status?: 'active' | 'paused'; budgetEur?: number; rewardCap?: number; endsAt?: string },
+): { ok: true; campaign: Campaign } | { ok: false; reason: string } {
+  const campaign = state.campaigns.find((c) => c.id === campaignId || normalizeReferralCode(c.code) === normalizeReferralCode(campaignId));
+  if (!campaign) return { ok: false, reason: 'campagna non trovata' };
+  const venue = campaign.venue_id ? state.venues.find((v) => v.id === campaign.venue_id) : null;
+  const allowed = actor.role === 'admin' || campaign.referrer_user_id === actor.id || venue?.owner_user_id === actor.id;
+  if (!allowed) return { ok: false, reason: 'campagna riservata alla struttura o all’organizzazione' };
+  if (patch.status && !['active', 'paused'].includes(patch.status)) return { ok: false, reason: 'stato campagna non valido' };
+  if (patch.budgetEur !== undefined && !(patch.budgetEur > 0)) return { ok: false, reason: 'budget non valido' };
+  if (patch.rewardCap !== undefined && !(patch.rewardCap > 0)) return { ok: false, reason: 'cap premi non valido' };
+  if (patch.status) campaign.status = patch.status;
+  if (patch.budgetEur !== undefined) campaign.budget_eur = Math.round(patch.budgetEur * 100) / 100;
+  if (patch.rewardCap !== undefined) campaign.reward_cap = Math.round(patch.rewardCap);
+  if (patch.endsAt) {
+    if (patch.endsAt <= campaign.starts_at) return { ok: false, reason: 'la fine campagna deve seguire l’inizio' };
+    campaign.ends_at = patch.endsAt;
+  }
+  logEvent(state, 'campaign_updated', {
+    userId: actor.id,
+    code: campaign.code,
+    meta: { campaign_id: campaign.id, status: campaign.status, budget_eur: campaign.budget_eur, reward_cap: campaign.reward_cap },
+  });
+  persistSoon(state);
+  return { ok: true, campaign };
 }
 
 // ── Eventi di funnel marketing (MF-10) ───────────────────────────────────────
@@ -201,6 +451,7 @@ function issueVouchers(state: DbState, user: User, tier: Tier | null): RewardVou
       expires_at: addDays(now, VOUCHER_TTL_DAYS[t.reward_type] ?? 90),
       used_on_booking_id: null,
       value_pct: t.reward_type === 'discount_20_percent' ? 20 : 100,
+      campaign_id: null,
     };
     v.qr_token = signToken({ kind: 'voucher', voucher_id: v.id });
     state.vouchers.push(v);
@@ -218,16 +469,37 @@ function issueVouchers(state: DbState, user: User, tier: Tier | null): RewardVou
  * viene validato (primo voto o prima variante). 10% sulla prima esperienza.
  */
 export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | null {
-  const hasIncomingValidated = state.referralEdges.some(
+  const incoming = state.referralEdges.find(
     (e) => e.referred_id === user.id && e.status === 'validated',
   );
-  if (!hasIncomingValidated) return null;
+  if (!incoming) return null;
   if (state.vouchers.some((v) => v.user_id === user.id && v.reward_type === 'welcome_10_percent')) return null;
+  // MF-07: il premio di benvenuto è finanziato dalla campagna, che ha cap e budget.
+  const campaignId = incoming.campaign_id;
+  const room = campaignRewardRoom(state, campaignId);
+  if (!room.room) {
+    const campaign = campaignId ? state.campaigns.find((c) => c.id === campaignId) : null;
+    logEvent(state, campaign?.reward_cap && room.capLeft === 0 ? 'campaign_cap_reached' : 'campaign_budget_exhausted', {
+      userId: user.id,
+      code: campaign?.code ?? null,
+      meta: { campaign_id: campaignId, cap_left: room.capLeft, budget_left: room.budgetLeft },
+    });
+    return null;
+  }
+  const campaign = campaignId ? state.campaigns.find((c) => c.id === campaignId) ?? null : null;
+  if (campaign && !campaignAcceptsInvites(campaign)) {
+    logEvent(state, 'campaign_budget_exhausted', {
+      userId: user.id,
+      code: campaign.code,
+      meta: { campaign_id: campaign.id, reason: 'campagna non attiva' },
+    });
+    return null;
+  }
   const now = new Date();
   const voucher: RewardVoucher = {
     id: newId('vou'),
     user_id: user.id,
-    venue_id: null,
+    venue_id: campaign?.venue_id ?? null,
     reward_type: 'welcome_10_percent',
     qr_token: '',
     status: 'issued',
@@ -236,12 +508,19 @@ export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | 
     expires_at: addDays(now, VOUCHER_TTL_DAYS.welcome_10_percent),
     used_on_booking_id: null,
     value_pct: 10,
+    campaign_id: campaign?.id ?? null,
   };
   voucher.qr_token = signToken({ kind: 'voucher', voucher_id: voucher.id });
   state.vouchers.push(voucher);
   logEvent(state, 'voucher_issued', {
     userId: user.id,
-    meta: { voucher_id: voucher.id, reward_type: voucher.reward_type, reason: 'welcome' },
+    code: campaign?.code ?? null,
+    meta: {
+      voucher_id: voucher.id,
+      reward_type: voucher.reward_type,
+      reason: 'welcome',
+      campaign_id: voucher.campaign_id,
+    },
   });
   return voucher;
 }
@@ -346,6 +625,8 @@ export interface RegisterResult {
   referralIssue?: 'not_found' | 'self' | 'already';
   normalizedCode?: string;
   referrerName?: string;
+  /** MF-07: campagna riconosciuta dal codice dedicato. */
+  campaign?: { id: string; code: string; name: string };
 }
 
 export function registerWithReferral(
@@ -365,7 +646,9 @@ export function registerWithReferral(
     return { ok: false, reason: 'limite anti-sybil: troppi account da questo dispositivo' };
   }
   const code = normalizeReferralCode(input.referralCode);
-  const referrer = code ? findReferrerByCode(state, code) : null;
+  const resolved = code ? resolveCode(state, code) : { referrer: null, campaign: null };
+  const referrer = resolved.referrer;
+  const campaign = resolved.campaign;
 
   const user: User = {
     id: newId('u'),
@@ -407,14 +690,20 @@ export function registerWithReferral(
         claim_confirmed_at: null,
         claim_confirmed_by: null,
         converted_at: null,
-        attributed_venue_id: null,
+        attributed_venue_id: campaign?.venue_id ?? null,
+        campaign_id: campaign?.id ?? null,
       };
       state.referralEdges.push(edge);
       logEvent(state, 'register_with_code', {
         userId: user.id,
-        code: referrer.referral_code,
+        code: campaign?.code ?? referrer.referral_code,
         channel: edge.method,
-        meta: { edge_id: edge.id, referrer_id: referrer.id },
+        meta: {
+          edge_id: edge.id,
+          referrer_id: referrer.id,
+          campaign_id: campaign?.id ?? null,
+          campaign_code: campaign?.code ?? null,
+        },
       });
     }
   }
@@ -427,6 +716,7 @@ export function registerWithReferral(
     referralIssue,
     normalizedCode: code || undefined,
     referrerName: referrer ? maskName(referrer.name) : undefined,
+    campaign: campaign ? { id: campaign.id, code: campaign.code, name: campaign.name } : undefined,
   };
 }
 
@@ -434,13 +724,23 @@ export function registerWithReferral(
 export function resolveReferralCode(state: DbState, rawCode: string) {
   const code = normalizeReferralCode(rawCode);
   if (!code || code.length < 4) return { valid: false as const, reason: 'codice troppo corto' };
-  const referrer = findReferrerByCode(state, code);
+  const { referrer, campaign } = resolveCode(state, code);
   if (!referrer) return { valid: false as const, reason: 'codice non riconosciuto' };
   return {
     valid: true as const,
-    code: referrer.referral_code,
+    code: campaign ? campaign.code : referrer.referral_code,
     referrerName: maskName(referrer.name),
     tier: referrer.status_tier,
+    kind: campaign ? ('campaign' as const) : ('referral' as const),
+    campaign: campaign
+      ? {
+          id: campaign.id,
+          name: campaign.name,
+          kind: campaign.kind,
+          kindLabel: CAMPAIGN_KIND_LABELS[campaign.kind],
+          acceptsInvites: campaignAcceptsInvites(campaign),
+        }
+      : null,
   };
 }
 
@@ -456,6 +756,8 @@ export interface ClaimOptions {
   actorId?: string | null;
   /** Attribuzione confermata sul posto dal personale: il claim è già confermato. */
   autoConfirm?: boolean;
+  /** MF-07: campagna passata esplicitamente dal flusso (es. QR dedicato). */
+  campaignId?: string | null;
 }
 
 export function claimReferral(
@@ -479,7 +781,7 @@ export function claimReferral(
           : `finestra di claim scaduta (${windowDays} giorni dall'iscrizione)`,
     };
   }
-  const referrer = findReferrerByCode(state, rawCode);
+  const { referrer, campaign } = resolveCode(state, rawCode);
   if (!referrer) return { ok: false, reason: 'codice non riconosciuto' };
   if (!canRefer(referrer.id, user.id).ok) return { ok: false, reason: 'non puoi invitare te stesso' };
   // Solo il claim autonomo richiede dispositivi diversi: lo staff verifica di persona.
@@ -511,7 +813,8 @@ export function claimReferral(
     claim_confirmed_at: opts.autoConfirm ? now : null,
     claim_confirmed_by: opts.autoConfirm ? (opts.actorId ?? null) : null,
     converted_at: null,
-    attributed_venue_id: opts.venueId ?? null,
+    attributed_venue_id: opts.venueId ?? campaign?.venue_id ?? null,
+    campaign_id: campaign?.id ?? opts.campaignId ?? null,
   };
   state.referralEdges.push(edge);
 
@@ -526,9 +829,15 @@ export function claimReferral(
 
   logEvent(state, 'claim_submitted', {
     userId: user.id,
-    code: referrer.referral_code,
+    code: campaign?.code ?? referrer.referral_code,
     channel: method,
-    meta: { edge_id: edge.id, referrer_id: referrer.id, venue_id: opts.venueId ?? null },
+    meta: {
+      edge_id: edge.id,
+      referrer_id: referrer.id,
+      venue_id: opts.venueId ?? null,
+      campaign_id: edge.campaign_id,
+      campaign_code: campaign?.code ?? null,
+    },
   });
   persistSoon(state);
   return { ok: true, edge, referrerName: maskName(referrer.name) };
@@ -580,11 +889,11 @@ export function staffAttribution(
   if (hasIncomingEdge(state, customer.id)) {
     return { ok: false as const, reason: 'cliente già attribuito a un referrer' };
   }
-  const referrer = findReferrerByCode(state, referrerCode);
-  if (!referrer) return { ok: false as const, reason: 'codice invito non riconosciuto' };
+  const { referrer, campaign } = resolveCode(state, referrerCode);
+  if (!referrer) return { ok: false as const, reason: 'codice invito o campagna non riconosciuto' };
   if (referrer.id === customer.id) return { ok: false as const, reason: 'il cliente non può essere il proprio referrer' };
 
-  const res = claimReferral(state, customer, referrer.referral_code, {
+  const res = claimReferral(state, customer, campaign ? campaign.code : referrer.referral_code, {
     method: 'staff',
     venueId,
     actorId,
@@ -844,6 +1153,7 @@ export function acceptVipInvite(state: DbState, token: string, userId: string) {
         claim_confirmed_by: null,
         converted_at: null,
         attributed_venue_id: null,
+        campaign_id: null,
       });
     } else {
       existing.invited_role = invite.target_role;
@@ -1123,8 +1433,21 @@ export function marketingMetrics(state: DbState) {
     .slice(0, 15)
     .map((ev) => ({ type: ev.type, at: ev.at, channel: ev.channel, code: ev.code }));
 
+  const campaigns = listCampaigns(state);
+  const campaignTotals = {
+    invites: campaigns.reduce((a, c) => a + c.invites, 0),
+    validated: campaigns.reduce((a, c) => a + c.validated, 0),
+    bookings: campaigns.reduce((a, c) => a + c.bookings, 0),
+    revenue: Math.round(campaigns.reduce((a, c) => a + c.revenue, 0) * 100) / 100,
+    rewardIssued: campaigns.reduce((a, c) => a + c.rewardIssued, 0),
+    budgetEur: Math.round(campaigns.reduce((a, c) => a + c.budgetEur, 0) * 100) / 100,
+    budgetUsed: Math.round(campaigns.reduce((a, c) => a + c.budgetUsed, 0) * 100) / 100,
+  };
+
   return {
     channels: rows.sort((a, b) => b.revenue - a.revenue || b.invites - a.invites),
+    campaigns,
+    campaignTotals,
     series,
     events: { total: state.marketingEvents.length, byType, recent },
     funnel: {
@@ -1556,7 +1879,8 @@ export function expireVouchers(state: DbState): number {
 export function resolveBookingBenefit(state: DbState, user: User, exp: TourismExperience, seats: number) {
   expireVouchers(state);
   const base = Math.round(exp.price_eur * seats * 100) / 100;
-  if (!hasPrizeDiscount(user)) {
+  const ownsVoucher = state.vouchers.some((v) => v.user_id === user.id);
+  if (!hasPrizeDiscount(user) && !ownsVoucher) {
     return { base, discount: 0, amount: base, voucher: null as RewardVoucher | null, reason: 'nessun premio' };
   }
   const now = new Date().toISOString();
@@ -1566,12 +1890,30 @@ export function resolveBookingBenefit(state: DbState, user: User, exp: TourismEx
     (!v.expires_at || v.expires_at > now) &&
     (v.venue_id === null || v.venue_id === exp.venue_id);
 
+  // MF-07: il premio pagato da una campagna non può superare il budget residuo.
+  const campaignPays = (v: RewardVoucher, amount: number) => {
+    if (!v.campaign_id) return true;
+    const room = campaignRewardRoom(state, v.campaign_id);
+    return room.room && Number(room.budgetLeft) >= amount;
+  };
+  const candidates = [
+    ...state.vouchers.filter((v) => v.reward_type === 'discount_20_percent' && usable(v)),
+    ...state.vouchers.filter((v) => v.reward_type === 'welcome_10_percent' && usable(v)),
+  ];
   // Un solo beneficio: il 20% del livello ha priorità sul 10% di benvenuto.
-  const voucher20 = state.vouchers.find((v) => v.reward_type === 'discount_20_percent' && usable(v)) ?? null;
-  const welcome = state.vouchers.find((v) => v.reward_type === 'welcome_10_percent' && usable(v)) ?? null;
-  const voucher = voucher20 ?? welcome;
-  const pct = voucher ? voucher.value_pct / 100 : 0;
-  const discount = voucher ? Math.round(base * pct * 100) / 100 : 0;
+  let voucher: RewardVoucher | null = null;
+  let discount = 0;
+  let blockedByCampaign = false;
+  for (const candidate of candidates) {
+    const value = Math.round(base * (candidate.value_pct / 100) * 100) / 100;
+    if (!campaignPays(candidate, value)) {
+      blockedByCampaign = true;
+      continue;
+    }
+    voucher = candidate;
+    discount = value;
+    break;
+  }
   return {
     base,
     discount,
@@ -1581,9 +1923,11 @@ export function resolveBookingBenefit(state: DbState, user: User, exp: TourismEx
       ? voucher.reward_type === 'welcome_10_percent'
         ? 'premio di benvenuto 10% applicato'
         : 'premio 20% applicato'
-      : hasPrizeDiscount(user)
-        ? 'premio 20% già utilizzato'
-        : 'nessun premio disponibile',
+      : blockedByCampaign
+        ? 'budget campagna esaurito: premio non applicato'
+        : hasPrizeDiscount(user)
+          ? 'premio 20% già utilizzato'
+          : 'nessun premio disponibile',
   };
 }
 

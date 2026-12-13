@@ -71,6 +71,20 @@ export function newReferralCode(existing: string[] = []): string {
   throw new Error('impossibile generare un codice referral univoco');
 }
 
+/** MF-07: codice dedicato di campagna (stesso alfabeto, 8 caratteri, unico). */
+export function newCampaignCode(existing: string[] = []): string {
+  const taken = new Set(existing.map((c) => normalizeReferralCode(c)));
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const bytes = randomBytes(REFERRAL_CODE_LENGTH);
+    let code = '';
+    for (let i = 0; i < REFERRAL_CODE_LENGTH; i += 1) {
+      code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+    }
+    if (!taken.has(normalizeReferralCode(code))) return code;
+  }
+  throw new Error('impossibile generare un codice campagna univoco');
+}
+
 /** Nome abbreviato per la conferma “Invitato da …” (privacy: niente cognome pieno). */
 export function maskName(name: string): string {
   const parts = name.trim().split(/\s+/);

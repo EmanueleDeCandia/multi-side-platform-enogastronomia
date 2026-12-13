@@ -296,6 +296,21 @@ referrer, lettura del QR con la fotocamera, export CSV della dashboard.
 
 ---
 
+## 4-quinquies. Wave 2 — campagne con codice dedicato (MF-07)
+
+| Aspetto | Implementazione | Evidenza |
+| --- | --- | --- |
+| Modello | `Campaign` con `code`, `kind` (spettacolo, festival, evento ancillare, esperienza cantine, hotel partner), referrer, struttura, finestra, `budget_eur`, `reward_cap`, stato; `campaign_id` su edge e voucher | 5 campagne nel seed, una per tipologia |
+| Codici dedicati | Il codice campagna risolve referrer + campagna (`resolveCode`) e prevale sul codice personale; funziona per iscrizione, claim post-iscrizione e attribuzione staff; il lookup pubblico mostra nome campagna e tipologia | `festa1` → Festival del Verdicchio, referente `Alessandro G.`; `VOTANT` resta personale |
+| Budget e cap | Premio di benvenuto addebitato alla campagna: emissione bloccata a cap raggiunto o budget esaurito, campagna in pausa/conclusa non emette, eventi `campaign_cap_reached` e `campaign_budget_exhausted`; in prenotazione un premio di campagna non supera il budget residuo | test: cap 1 ⇒ 1 solo premio; budget 4 € vs sconto 4,5 € ⇒ "budget campagna esaurito" |
+| Gestione | `POST /api/campaigns` (owner/admin, codice unico anche contro i codici invito), `PATCH /api/campaigns/[id]` (pausa, budget, cap, fine), `GET /api/campaigns?venue_id=|mine=1` | prova live: creazione → codice `CPZEMPGC`; budget 0 e struttura altrui rifiutati |
+| Dashboard | Tabella "Per campagna" con inviti, validati, prenotazioni, € attribuiti, premi/cap, barra budget e stato; filtro KPI per campagna; pannello di creazione/pausa in `/dashboard` | festival: 4 inviti, 1 prenotazione, €95, budget usato €19 su €1200 |
+
+Test: **133** totali (17 nuovi in `tests/wave2.test.ts`). Restano fuori: date personalizzate di inizio/fine dalla UI,
+cap distinti per tipologia di premio, export CSV per campagna.
+
+---
+
 ## 5-bis. Idoneità alla produzione
 
 La revisione tecnica completa è in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).

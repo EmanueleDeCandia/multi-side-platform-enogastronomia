@@ -9,7 +9,7 @@ import { signToken, newId } from './domain';
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -77,6 +77,7 @@ export function buildSeed(): DbState {
     invited_role: User['role'] | null = null,
     status: 'pending' | 'validated' = 'validated',
     createdAt: string = NOW,
+    campaignId: string | null = null,
   ) => ({
     id: newId('edge'),
     referrer_id: referrer,
@@ -94,29 +95,64 @@ export function buildSeed(): DbState {
     claim_confirmed_by: null,
     converted_at: null as string | null,
     attributed_venue_id: null as string | null,
+    campaign_id: campaignId,
   });
 
+  // MF-07: campagne con codice dedicato, budget sconti e cap premi.
+  const campaigns: DbState['campaigns'] = [
+    {
+      id: 'cmp_teatro', code: 'TEATR0', name: 'Spettacolo: La Notte dei Calcioni',
+      kind: 'show', referrer_user_id: 'u_ambasciatore', venue_id: 'v_bellini',
+      starts_at: '2025-10-01T00:00:00.000Z', ends_at: '2027-06-30T23:59:59.000Z',
+      budget_eur: 600, reward_cap: 40, status: 'active', created_at: NOW,
+    },
+    {
+      id: 'cmp_festival', code: 'FESTA1', name: 'Festival del Verdicchio di Treia',
+      kind: 'festival', referrer_user_id: 'u_chef', venue_id: 'v_treia',
+      starts_at: '2025-09-15T00:00:00.000Z', ends_at: '2027-09-15T23:59:59.000Z',
+      budget_eur: 1200, reward_cap: 80, status: 'active', created_at: NOW,
+    },
+    {
+      id: 'cmp_ancillare', code: 'EVENT0', name: 'Evento ancillare: showcooking al mercato',
+      kind: 'ancillary_event', referrer_user_id: 'u_votante', venue_id: 'v_conero',
+      starts_at: '2025-10-10T00:00:00.000Z', ends_at: '2027-03-31T23:59:59.000Z',
+      budget_eur: 300, reward_cap: 25, status: 'active', created_at: NOW,
+    },
+    {
+      id: 'cmp_cantine', code: 'CANT1N', name: 'Esperienza cantine: Verdicchio in cantina',
+      kind: 'winery', referrer_user_id: 'u_mecenate', venue_id: 'v_campofilone',
+      starts_at: '2025-11-01T00:00:00.000Z', ends_at: '2027-11-01T23:59:59.000Z',
+      budget_eur: 900, reward_cap: 60, status: 'active', created_at: NOW,
+    },
+    {
+      id: 'cmp_hotel', code: 'A1BERG', name: 'Esperienza hotel partner: weekend nel Piceno',
+      kind: 'hotel_partner', referrer_user_id: 'u_carismatico', venue_id: 'v_offida',
+      starts_at: '2025-10-20T00:00:00.000Z', ends_at: '2027-05-31T23:59:59.000Z',
+      budget_eur: 1500, reward_cap: 50, status: 'active', created_at: NOW,
+    },
+  ];
+
   const referralEdges = [
-    ...[1, 2, 3, 4, 5].map((i) => edge('u_ambasciatore', `u_a_f${i}`, 1)),
+    ...[1, 2, 3, 4, 5].map((i) => edge('u_ambasciatore', `u_a_f${i}`, 1, null, 'validated', NOW, i <= 2 ? 'cmp_teatro' : null)),
     ...Array.from({ length: 10 }, (_, i) => edge('u_mecenate', `u_m_f${i + 1}`, 1)),
     edge('u_carismatico', 'u_c_f1', 1),
     edge('u_carismatico', 'u_c_f2', 1),
-    edge('u_carismatico', 'u_c_f3', 1),
+    edge('u_carismatico', 'u_c_f3', 1, null, 'validated', NOW, 'cmp_hotel'),
     edge('u_carismatico', 'u_c_f4', 1),
     edge('u_carismatico', 'u_opinion', 1, 'opinion_leader'), // VIP portato nel concorso → Talent Scout
     edge('u_c_f1', 'u_c_g1', 2),
     edge('u_c_f1', 'u_c_g2', 2),
     edge('u_c_f2', 'u_c_g3', 2),
-    ...[1, 2, 3, 4, 5, 6].map((i) => edge('u_chef', `u_h_f${i}`, 1)),
+    ...[1, 2, 3, 4, 5, 6].map((i) => edge('u_chef', `u_h_f${i}`, 1, null, 'validated', NOW, i <= 3 ? 'cmp_festival' : null)),
     edge('u_votante', 'u_a_f1', 1), // rete incrociata leggera
     // Tracciabilità completa: inviti in attesa di validazione (l'invitato non ha
     // ancora votato/pubblicato) e propagazione di 2° livello già verificata.
     edge('u_votante', 'u_v_f1', 1, null, 'validated', '2025-10-02T09:12:00.000Z'),
-    edge('u_votante', 'u_pend_1', 1, null, 'pending', '2025-10-28T18:40:00.000Z'),
+    edge('u_votante', 'u_pend_1', 1, null, 'pending', '2025-10-28T18:40:00.000Z', 'cmp_ancillare'),
     edge('u_v_f1', 'u_v_g1', 2, null, 'validated', '2025-10-19T11:05:00.000Z'),
     edge('u_ambasciatore', 'u_pend_2', 1, null, 'pending', '2025-10-30T08:15:00.000Z'),
     // MF-04: prenotazione attribuita al referrer (fatturato tracciato)
-    edge('u_chef', 'u_conv_1', 1),
+    edge('u_chef', 'u_conv_1', 1, null, 'validated', NOW, 'cmp_festival'),
     // MF-02: claim in presenza in attesa di conferma del referrer
     edge('u_ambasciatore', 'u_claim_1', 1, null, 'pending', '2025-11-02T19:30:00.000Z'),
   ];
@@ -393,33 +429,39 @@ export function buildSeed(): DbState {
     {
       id: 'vou_1', user_id: 'u_ambasciatore', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_1' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null,
     },
     {
       id: 'vou_2', user_id: 'u_mecenate', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_2' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null,
     },
     {
       id: 'vou_3', user_id: 'u_mecenate', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_3' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100,
+      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null,
     },
     {
       id: 'vou_4', user_id: 'u_carismatico', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_4' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null,
     },
     {
       id: 'vou_5', user_id: 'u_carismatico', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_5' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100,
+      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null,
     },
     {
       // esempio di premio scaduto: non riutilizzabile, resta nel portafoglio per audit
       id: 'vou_6', user_id: 'u_mecenate', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_6' }), status: 'expired', issued_at: '2024-11-01T10:00:00.000Z', redeemed_at: null,
-      expires_at: '2025-05-01T10:00:00.000Z', used_on_booking_id: null, value_pct: 100,
+      expires_at: '2025-05-01T10:00:00.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null,
+    },
+    {
+      // MF-07: premio di benvenuto finanziato dalla campagna spettacolo
+      id: 'vou_7', user_id: 'u_a_f1', venue_id: 'v_bellini', reward_type: 'welcome_10_percent',
+      qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_7' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+      expires_at: '2026-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 10, campaign_id: 'cmp_teatro',
     },
   ];
 
@@ -496,6 +538,15 @@ export function buildSeed(): DbState {
       qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_3' }),
       created_at: '2025-10-29T16:40:00.000Z', confirmed_at: null, paid_at: null,
     },
+    {
+      // MF-07: prenotazione attribuita alla campagna festival, con sconto a budget
+      id: 'acc_4', user_id: 'u_conv_1', experience_id: 'exp_4', booking_id: 'bk_4',
+      type: 'visitor', status: 'issued',
+      payment_method: 'online', payment_status: 'paid',
+      price_eur: 114, discount_eur: 19, amount_eur: 95,
+      qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_4' }),
+      created_at: '2025-11-03T12:20:00.000Z', confirmed_at: null, paid_at: '2025-11-03T12:21:00.000Z',
+    },
   ];
 
   const timelineIngredients: TimelineIngredient[] = [
@@ -557,6 +608,7 @@ export function buildSeed(): DbState {
     recipes,
     votes,
     referralEdges,
+    campaigns,
     badges,
     vouchers,
     ugcVariations,
