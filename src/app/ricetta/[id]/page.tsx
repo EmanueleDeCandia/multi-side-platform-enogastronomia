@@ -101,7 +101,7 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
                     const baseNames = new Set(recipe.ingredients.map((i) => i.name.toLowerCase()));
                     const changed = u.modified_ingredients.filter((i) => !baseNames.has(i.name.toLowerCase()));
                     return (
-                      <div className="ugc-card" key={u.id}>
+                      <div className="ugc-card" key={u.id} id={`ugc-${u.id}`}>
                         <h4>{u.title}</h4>
                         <div className="by">
                           di {author?.name ?? 'Utente'} · {u.likes} apprezzamenti

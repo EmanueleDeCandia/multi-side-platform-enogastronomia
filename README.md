@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 15 test di dominio (node:test + tsx)
+npm test           # 19 test (dominio + client) con node:test + tsx
 npm run typecheck
 npm run build
 ```
@@ -69,7 +69,10 @@ badge, voucher, varianti UGC, valutazioni tecniche, 5 esperienze turistiche e 24
 ingredienti storici per la timeline 1987–2025.
 
 Il selettore "Utente demo" nell'header cambia identità (`X-User-Id`), così ogni
-lato dell'ecosistema è esplorabile senza login reale.
+lato dell'ecosistema è esplorabile senza login reale. L'identità è salvata su
+localStorage con fallback su cookie e memoria: nella preview in iframe, dove lo
+storage può essere bloccato, il client rigenera l'utente demo e ritenta la
+richiesta su `401` senza perdere la pubblicazione della variante.
 
 ## Design
 

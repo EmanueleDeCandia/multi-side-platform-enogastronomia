@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { api, getCurrentUserId, setCurrentUserId } from '@/lib/client';
+import { api, ensureIdentity, setCurrentUserId } from '@/lib/client';
 
 interface MiniUser {
   id: string;
@@ -16,18 +16,22 @@ export default function Header() {
   const [current, setCurrent] = useState<string>('');
 
   useEffect(() => {
-    api<{ users: MiniUser[] }>('/api/auth/users')
-      .then((d) => {
+    (async () => {
+      // ensureIdentity rigenera l'utente demo se lo storage è bloccato
+      // (iframe in preview) o se l'id salvato non esiste più nel seed.
+      const id = await ensureIdentity();
+      try {
+        const d = await api<{ users: MiniUser[] }>('/api/auth/users');
         setUsers(d.users);
-        const cur = getCurrentUserId();
-        if (cur && d.users.some((u) => u.id === cur)) setCurrent(cur);
+        if (id && d.users.some((u) => u.id === id)) setCurrent(id);
         else if (d.users.length) {
-          const def = d.users.find((u) => u.id === 'u_votante') ?? d.users[0];
-          setCurrent(def.id);
-          setCurrentUserId(def.id);
+          setCurrent(d.users[0].id);
+          setCurrentUserId(d.users[0].id);
         }
-      })
-      .catch(() => {});
+      } catch {
+        setCurrent(id ?? '');
+      }
+    })();
   }, []);
 
   const switchUser = (id: string) => {
