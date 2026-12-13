@@ -64,6 +64,7 @@ export default async function VoucherTokenPage({ params }: { params: Promise<{ t
                   <tr><th>Stato</th><td><b>{redeemed ? 'già riscattato' : 'emesso, utilizzabile'}</b></td></tr>
                   <tr><th>Emesso il</th><td>{new Date(voucher.issued_at).toLocaleDateString('it-IT')}</td></tr>
                   <tr><th>Riscattato il</th><td>{voucher.redeemed_at ? new Date(voucher.redeemed_at).toLocaleDateString('it-IT') : '—'}</td></tr>
+                  <tr><th>Scadenza</th><td>{voucher.expires_at ? new Date(voucher.expires_at).toLocaleDateString('it-IT') : 'nessuna'}</td></tr>
                 </tbody>
               </table>
               {redeemed ? (
@@ -74,8 +75,9 @@ export default async function VoucherTokenPage({ params }: { params: Promise<{ t
                 <div style={{ marginTop: 14 }}>
                   <RedeemButton token={voucher.qr_token} venueId={voucher.venue_id} />
                   <p style={{ fontSize: 12, fontWeight: 700, marginTop: 10 }}>
-                    L&apos;operazione è riservata al personale della struttura: dopo il riscatto
-                    il QR viene invalidato per sempre.
+                    L&apos;operazione è riservata al personale della struttura, che accede con il
+                    proprio account: dopo il riscatto il QR viene invalidato per sempre.
+                    Sei il titolare del premio? Mostra questo QR alla cassa.
                   </p>
                 </div>
               )}

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/client';
+import ClaimPanel from '@/components/ClaimPanel';
 import QrCode from '@/components/QrCode';
 import { TIER_LABELS } from '@/lib/labels';
 import type { Tier } from '@/lib/types';
@@ -46,7 +47,16 @@ interface GraphData {
   upline: { referrer: { name: string; role: string; status_tier: Tier | null } | null; edge: EdgeRow } | null;
   tree: TreeNode[];
   edges: EdgeRow[];
-  vouchers: Array<{ id: string; reward_type: string; status: string }>;
+  vouchers: Array<{ id: string; reward_type: string; status: string; expires_at: string | null }>;
+  attribution: { bookings: number; revenue: number; convertedInvites: number; conversionRate: number };
+  claims: Array<{
+    edge_id: string;
+    referred_name: string;
+    status: 'pending' | 'validated';
+    confirmed: boolean;
+    has_activity: boolean;
+    created_at: string;
+  }>;
   badges: Array<{ id: string; label: string; code: string; type: string; verification_hash: string }>;
   referralCode: string;
   referralLink: string;
@@ -83,10 +93,14 @@ export default function ReferralPage() {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
+  const reload = () => {
     api<GraphData>('/api/referral/me')
       .then(setData)
       .catch((e: Error) => setError(e.message));
+  };
+
+  useEffect(() => {
+    reload();
     api<{ leaderboard: LeaderRow[] }>('/api/referral/leaderboard?limit=8')
       .then((d) => setBoard(d.leaderboard))
       .catch(() => {});
@@ -209,6 +223,24 @@ export default function ReferralPage() {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Attribuzione: claim, conversione e fatturato (MF-02 / MF-04) */}
+            <div className="panel">
+              <div className="panel-head"><h3>Attribuzione e conversioni</h3></div>
+              <div className="panel-body">
+                <div className="kpi-grid" style={{ marginBottom: 12 }}>
+                  <div className="kv-box"><b>{data.attribution.bookings}</b><span>Prenotazioni attribuite</span></div>
+                  <div className="kv-box"><b>€ {data.attribution.revenue}</b><span>Fatturato attribuito</span></div>
+                  <div className="kv-box"><b>{data.attribution.convertedInvites}</b><span>Inviti convertiti</span></div>
+                  <div className="kv-box"><b>{data.attribution.conversionRate}%</b><span>Conversione inviti</span></div>
+                </div>
+                <ClaimPanel
+                  hasReferrer={Boolean(data.upline)}
+                  claims={data.claims ?? []}
+                  onChanged={() => reload()}
+                />
               </div>
             </div>
 

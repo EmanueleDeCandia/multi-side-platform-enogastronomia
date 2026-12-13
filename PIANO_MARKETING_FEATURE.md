@@ -8,6 +8,25 @@ Verifica sul codice del branch `arena/9957fc9e-multi-side-platform-enogastron` �
 
 ---
 
+## 0-bis. Stato di implementazione (aggiornato al 13/12/2026)
+
+| Feature | Stato | Cosa è stato fatto | Prossimo passo |
+| --- | --- | --- | --- |
+| **MF-01** Codice robusto | ✅ | Normalizzazione (maiuscole, spazi, trattini, O→0, I/L→1), lookup pubblico con nome abbreviato, errori espliciti, alfabeto Crockford Base32 a 8 caratteri con unicità, rate limit 30/min | Migrazione dei codici storici e copy UX |
+| **MF-02** Claim post-iscrizione | ✅ | `POST /api/referral/claim` (14 giorni, no auto-claim, device diverso, un claim), conferma del referrer, validazione immediata se l'invitato ha già votato, lista claim in profilo/referral | Notifica email al referrer (MF-09) |
+| **MF-04** Prenotazioni attribuite | ✅ | `referral_edge_id` e `attributed_referrer_id` sul booking, `converted_at` sull'edge, fatturato per referrer, metriche per canale con conversione ≤100% | Dashboard marketing (MF-10) |
+| **MF-05** Motore premi unico | ✅ | Voucher consumato al checkout (`used_on_booking_id`), scadenza 90/180 giorni con job in lettura, riscatto autenticato dalla struttura, niente doppio 20% | Cap annuale e budget per campagna |
+| **MF-11** Anti-frode base | 🟡 | Rate limit su registrazione, claim, lookup, riscatto; riscatto riservato alla struttura; audit `marketingEvents` | Fingerprint server-side, OTP email, anomaly detection |
+| **MF-03** Presenza | ⏳ prossima fase | — | QR personale a schermo intero, codice al tavolo, staff-assisted con PIN, banner post-voto |
+| **MF-06 / MF-08 / MF-10** | ⏳ | — | Premio di benvenuto, kit ambassador, dashboard KPI |
+| **MF-07 / MF-09 / MF-12–14** | 🗓 | — | Codici di campagna, lifecycle, A/B, B2B, stagioni |
+
+**Scostamenti rispetto al piano**: (a) la conferma del claim è in-app (manca l'invio email, MF-09);
+(b) il beneficio 20% è **esclusivamente** il voucher consumato al checkout, quindi `bookingPrice`
+resta solo una stima per la UI; (c) il rate limit è in memoria (Redis in produzione).
+
+---
+
 ## 0. Sintesi per la decisione
 
 | Domanda | Risposta |
@@ -327,11 +346,11 @@ le soglie e i premi qui descritti vanno approvati **prima** della pubblicazione 
 
 Il piano di implementazione dovrà accogliere, in quest'ordine:
 
-1. **P0 tecnici** (`REVISIONE_PRODUZIONE.md`): auth reale, chiusura `/api/auth/users`, segreto, Postgres + migrazioni, rate limit, zod universale.
-2. **MF-01 / MF-02 / MF-11 base**: correzione attribuzione, claim, anti-frode.
-3. **MF-04**: attribuzione delle prenotazioni (prerequisito di qualunque misura di ROI).
-4. **MF-05**: motore premi unificato (prerequisito di qualunque campagna).
-5. **MF-03 / MF-10**: presenza e dashboard.
+1. ~~**P0 tecnici** (`REVISIONE_PRODUZIONE.md`): auth reale, chiusura `/api/auth/users`, segreto, Postgres + migrazioni, rate limit, zod universale.~~ → **parziale**: chiusi `/api/auth/users`, rate limit sulle rotte di attribuzione, riscatto autenticato. Restano auth reale, segreto, Postgres.
+2. ~~**MF-01 / MF-02 / MF-11 base**~~ → **fatte** (MF-11 base).
+3. ~~**MF-04**~~ → **fatta**.
+4. ~~**MF-05**~~ → **fatta**.
+5. **MF-03 / MF-10**: presenza e dashboard → **prossima fase**.
 6. **MF-06…MF-09, MF-12…MF-14**: crescita e ottimizzazione.
 
 Le feature di questo piano **non richiedono** modifiche alla SKILL: la implementano

@@ -8,7 +8,9 @@ import type {
   RewardVoucher,
   AccreditationType,
   EventAccreditation,
+  AttributionMethod,
   ExperienceBooking,
+  MarketingEvent,
   PaymentMethod,
   Tier,
   TourismExperience,
@@ -16,9 +18,11 @@ import type {
   VariationChallenge,
 } from './types';
 import {
+  addDays,
   averageTechnicalScore,
   buildReferralTree,
   canRefer,
+  CLAIM_WINDOW_DAYS,
   canVote,
   compositeScore,
   computeReferralStats,
@@ -27,8 +31,10 @@ import {
   findUpline,
   kFactor,
   MAX_ACCOUNTS_PER_DEVICE,
+  maskName,
   newId,
   newReferralCode,
+  normalizeReferralCode,
   referralKpis,
   verifyCertificate,
   signToken,
@@ -37,6 +43,7 @@ import {
   TIER_ORDER,
   tierProgress,
   verifyToken,
+  VOUCHER_TTL_DAYS,
   vouchersForTier,
   weightedTechnicalScore,
   xpForAction,
@@ -50,6 +57,42 @@ export function usersById(state: DbState): Map<string, User> {
 export function getUser(state: DbState, id: string | null): User | null {
   if (!id) return null;
   return state.users.find((u) => u.id === id) ?? null;
+}
+
+export function referralCodeOf(state: DbState, userId: string): string | null {
+  return state.users.find((u) => u.id === userId)?.referral_code ?? null;
+}
+
+/** Trova il referrer a partire da un codice digitato, normalizzando (MF-01). */
+export function findReferrerByCode(state: DbState, rawCode: string | null | undefined): User | null {
+  const code = normalizeReferralCode(rawCode);
+  if (!code) return null;
+  return (
+    state.users.find((u) => normalizeReferralCode(u.referral_code) === code) ?? null
+  );
+}
+
+// ── Eventi di funnel marketing (MF-10) ───────────────────────────────────────
+
+const MAX_MARKETING_EVENTS = 5000;
+
+export function logEvent(
+  state: DbState,
+  type: MarketingEvent['type'],
+  input: { userId?: string | null; code?: string | null; channel?: AttributionMethod | null; meta?: Record<string, unknown> },
+): void {
+  state.marketingEvents.push({
+    id: newId('evt'),
+    type,
+    user_id: input.userId ?? null,
+    code: input.code ?? null,
+    channel: input.channel ?? null,
+    at: new Date().toISOString(),
+    meta: input.meta ?? {},
+  });
+  if (state.marketingEvents.length > MAX_MARKETING_EVENTS) {
+    state.marketingEvents.splice(0, state.marketingEvents.length - MAX_MARKETING_EVENTS);
+  }
 }
 
 // ── Ricette: punteggi e classifica ────────────────────────────────────────────
@@ -95,6 +138,8 @@ export function markReferralValidated(
   when: string = new Date().toISOString(),
 ): void {
   if (edge.status === 'validated') return;
+  // MF-02: un claim vale solo dopo la conferma del referrer.
+  if (edge.method === 'claim' && !edge.claim_confirmed_at) return;
   edge.status = 'validated';
   edge.impact_weight = edge.depth_level === 1 ? 1 : 0.5;
   edge.validated_at = when;
@@ -140,6 +185,7 @@ function issueVouchers(state: DbState, user: User, tier: Tier | null): RewardVou
   const votedRecipe = lastVote ? state.recipes.find((r) => r.id === lastVote.recipe_id) : undefined;
   const venueOfVote = votedRecipe?.venue_id ?? null;
   for (const t of toIssue) {
+    const now = new Date();
     const v: RewardVoucher = {
       id: newId('vou'),
       user_id: user.id,
@@ -147,12 +193,19 @@ function issueVouchers(state: DbState, user: User, tier: Tier | null): RewardVou
       reward_type: t.reward_type,
       qr_token: '',
       status: 'issued',
-      issued_at: new Date().toISOString(),
+      issued_at: now.toISOString(),
       redeemed_at: null,
+      expires_at: addDays(now, VOUCHER_TTL_DAYS[t.reward_type] ?? 90),
+      used_on_booking_id: null,
+      value_pct: t.reward_type === 'discount_20_percent' ? 20 : 100,
     };
     v.qr_token = signToken({ kind: 'voucher', voucher_id: v.id });
     state.vouchers.push(v);
     issued.push(v);
+    logEvent(state, 'voucher_issued', {
+      userId: user.id,
+      meta: { voucher_id: v.id, reward_type: v.reward_type, expires_at: v.expires_at },
+    });
   }
   return issued;
 }
@@ -209,6 +262,12 @@ export function castVote(state: DbState, user: User, recipeId: string, deviceId:
     if (ref.ok) {
       markReferralValidated(pending, 'vote', vote.created_at);
       referralValidated = true;
+      logEvent(state, 'referral_validated', {
+        userId: user.id,
+        code: referralCodeOf(state, pending.referrer_id),
+        channel: pending.method,
+        meta: { edge_id: pending.id, source: 'vote' },
+      });
       const referrer = state.users.find((u) => u.id === pending.referrer_id);
       if (referrer) referrer.xp_points += xpForAction('referral_validated');
     }
@@ -240,22 +299,42 @@ export function castVote(state: DbState, user: User, recipeId: string, deviceId:
 
 // ── Registrazione con referral ────────────────────────────────────────────────
 
+export interface RegisterResult {
+  ok: boolean;
+  reason?: string;
+  user?: User;
+  edge?: ReferralEdge;
+  /** MF-01: problema di attribuzione da mostrare all'invitato (l'iscrizione non si blocca). */
+  referralIssue?: 'not_found' | 'self' | 'already';
+  normalizedCode?: string;
+  referrerName?: string;
+}
+
 export function registerWithReferral(
   state: DbState,
-  input: { name: string; email: string; referralCode?: string; deviceId: string },
-): { ok: boolean; reason?: string; user?: User; edge?: ReferralEdge } {
+  input: {
+    name: string;
+    email: string;
+    referralCode?: string;
+    deviceId: string;
+    method?: AttributionMethod;
+  },
+): RegisterResult {
   if (state.users.some((u) => u.email.toLowerCase() === input.email.toLowerCase())) {
     return { ok: false, reason: 'email già registrata' };
   }
   if (deviceAccountCount(state.users, input.deviceId) >= MAX_ACCOUNTS_PER_DEVICE) {
     return { ok: false, reason: 'limite anti-sybil: troppi account da questo dispositivo' };
   }
+  const code = normalizeReferralCode(input.referralCode);
+  const referrer = code ? findReferrerByCode(state, code) : null;
+
   const user: User = {
     id: newId('u'),
     name: input.name,
     email: input.email,
     role: 'user',
-    referral_code: newReferralCode(),
+    referral_code: newReferralCode(state.users.map((u) => u.referral_code)),
     xp_points: 0,
     status_tier: null,
     device_id: input.deviceId,
@@ -265,10 +344,15 @@ export function registerWithReferral(
   state.users.push(user);
 
   let edge: ReferralEdge | undefined;
-  void edge;
-  if (input.referralCode) {
-    const referrer = state.users.find((u) => u.referral_code === input.referralCode);
-    if (referrer && canRefer(referrer.id, user.id).ok) {
+  let referralIssue: RegisterResult['referralIssue'];
+  if (code) {
+    if (!referrer) {
+      referralIssue = 'not_found';
+      logEvent(state, 'code_invalid', { userId: user.id, code, channel: input.method ?? 'manual', meta: { reason: 'not_found' } });
+    } else if (!canRefer(referrer.id, user.id).ok) {
+      referralIssue = 'self';
+      logEvent(state, 'code_invalid', { userId: user.id, code, channel: input.method ?? 'manual', meta: { reason: 'self' } });
+    } else {
       edge = {
         id: newId('edge'),
         referrer_id: referrer.id,
@@ -281,12 +365,155 @@ export function registerWithReferral(
         created_at: new Date().toISOString(),
         validated_at: null,
         validation_source: null,
+        method: input.method ?? 'manual',
+        claim_confirmed_at: null,
+        claim_confirmed_by: null,
+        converted_at: null,
       };
       state.referralEdges.push(edge);
+      logEvent(state, 'register_with_code', {
+        userId: user.id,
+        code: referrer.referral_code,
+        channel: edge.method,
+        meta: { edge_id: edge.id, referrer_id: referrer.id },
+      });
     }
   }
+
   persistSoon(state);
-  return { ok: true, user, edge };
+  return {
+    ok: true,
+    user,
+    edge,
+    referralIssue,
+    normalizedCode: code || undefined,
+    referrerName: referrer ? maskName(referrer.name) : undefined,
+  };
+}
+
+/** MF-01: verifica pubblica di un codice, con nome abbreviato (privacy). */
+export function resolveReferralCode(state: DbState, rawCode: string) {
+  const code = normalizeReferralCode(rawCode);
+  if (!code || code.length < 4) return { valid: false as const, reason: 'codice troppo corto' };
+  const referrer = findReferrerByCode(state, code);
+  if (!referrer) return { valid: false as const, reason: 'codice non riconosciuto' };
+  return {
+    valid: true as const,
+    code: referrer.referral_code,
+    referrerName: maskName(referrer.name),
+    tier: referrer.status_tier,
+  };
+}
+
+// ── MF-02: claim post-iscrizione (conversioni in presenza) ─────────────────────
+
+export function hasIncomingEdge(state: DbState, userId: string): boolean {
+  return state.referralEdges.some((e) => e.referred_id === userId);
+}
+
+export function claimReferral(
+  state: DbState,
+  user: User,
+  rawCode: string,
+): { ok: boolean; reason?: string; edge?: ReferralEdge; referrerName?: string } {
+  if (hasIncomingEdge(state, user.id)) {
+    return { ok: false, reason: 'utente già attribuito a un referrer' };
+  }
+  const ageDays = (Date.now() - new Date(user.created_at).getTime()) / (24 * 60 * 60 * 1000);
+  if (ageDays > CLAIM_WINDOW_DAYS) {
+    return { ok: false, reason: `finestra di claim scaduta (${CLAIM_WINDOW_DAYS} giorni dall'iscrizione)` };
+  }
+  const referrer = findReferrerByCode(state, rawCode);
+  if (!referrer) return { ok: false, reason: 'codice non riconosciuto' };
+  if (!canRefer(referrer.id, user.id).ok) return { ok: false, reason: 'non puoi invitare te stesso' };
+  if (state.users.find((u) => u.id === referrer.id)?.device_id === user.device_id) {
+    return { ok: false, reason: 'claim non ammesso dallo stesso dispositivo del referrer' };
+  }
+  // Un solo claim aperto: se l'utente ne ha già uno in attesa, si rifiuta.
+  if (state.referralEdges.some((e) => e.referred_id === user.id && e.method === 'claim' && !e.claim_confirmed_at)) {
+    return { ok: false, reason: 'claim già inviato, in attesa di conferma' };
+  }
+
+  const edge: ReferralEdge = {
+    id: newId('edge'),
+    referrer_id: referrer.id,
+    referred_id: user.id,
+    depth_level: 1,
+    invited_role: null,
+    status: 'pending',
+    impact_weight: 0,
+    token: signToken({ kind: 'referral', referrer_id: referrer.id, referred_id: user.id }),
+    created_at: new Date().toISOString(),
+    validated_at: null,
+    validation_source: null,
+    method: 'claim',
+    claim_confirmed_at: null,
+    claim_confirmed_by: null,
+    converted_at: null,
+  };
+  state.referralEdges.push(edge);
+  logEvent(state, 'claim_submitted', {
+    userId: user.id,
+    code: referrer.referral_code,
+    channel: 'claim',
+    meta: { edge_id: edge.id, referrer_id: referrer.id },
+  });
+  persistSoon(state);
+  return { ok: true, edge, referrerName: maskName(referrer.name) };
+}
+
+export function listClaims(state: DbState, referrerId: string) {
+  return state.referralEdges
+    .filter((e) => e.referrer_id === referrerId && e.method === 'claim')
+    .map((e) => {
+      const u = state.users.find((x) => x.id === e.referred_id);
+      const hasActivity =
+        state.votes.some((v) => v.user_id === e.referred_id) ||
+        state.ugcVariations.some((g) => g.author_user_id === e.referred_id);
+      return {
+        edge_id: e.id,
+        referred_name: u ? maskName(u.name) : 'Utente',
+        status: e.status,
+        confirmed: Boolean(e.claim_confirmed_at),
+        has_activity: hasActivity,
+        created_at: e.created_at,
+      };
+    })
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+}
+
+export function confirmReferralClaim(
+  state: DbState,
+  edgeId: string,
+  referrerId: string,
+): { ok: boolean; reason?: string; edge?: ReferralEdge; validated?: boolean } {
+  const edge = state.referralEdges.find((e) => e.id === edgeId);
+  if (!edge) return { ok: false, reason: 'claim non trovato' };
+  if (edge.referrer_id !== referrerId) return { ok: false, reason: 'claim non tuo' };
+  if (edge.method !== 'claim') return { ok: false, reason: 'questo invito non è un claim' };
+  if (edge.claim_confirmed_at) return { ok: true, edge, validated: edge.status === 'validated' };
+
+  edge.claim_confirmed_at = new Date().toISOString();
+  edge.claim_confirmed_by = referrerId;
+  // Se l'invitato ha già votato o pubblicato UGC, il claim si valida subito.
+  const voted = state.votes.find((v) => v.user_id === edge.referred_id);
+  const ugc = state.ugcVariations.find((g) => g.author_user_id === edge.referred_id);
+  let validated = false;
+  if (voted) {
+    markReferralValidated(edge, 'vote', voted.created_at);
+    validated = true;
+  } else if (ugc) {
+    markReferralValidated(edge, 'ugc', ugc.created_at);
+    validated = true;
+  }
+  logEvent(state, 'claim_confirmed', {
+    userId: edge.referred_id,
+    code: referralCodeOf(state, referrerId),
+    channel: 'claim',
+    meta: { edge_id: edge.id, validated },
+  });
+  persistSoon(state);
+  return { ok: true, edge, validated };
 }
 
 // ── UGC ───────────────────────────────────────────────────────────────────────
@@ -441,6 +668,10 @@ export function acceptVipInvite(state: DbState, token: string, userId: string) {
         created_at: now,
         validated_at: now,
         validation_source: 'vip_invite',
+        method: 'manual',
+        claim_confirmed_at: null,
+        claim_confirmed_by: null,
+        converted_at: null,
       });
     } else {
       existing.invited_role = invite.target_role;
@@ -553,6 +784,8 @@ export interface ReferralGraphPayload {
   edges: Array<ReferralEdge & { referred: User | null; referrer: User | null }>;
   vouchers: RewardVoucher[];
   badges: Badge[];
+  attribution: ReturnType<typeof attributedRevenue>;
+  claims: ReturnType<typeof listClaims>;
   referralCode: string;
   referralLink: string;
   inviteLink: string;
@@ -561,6 +794,7 @@ export interface ReferralGraphPayload {
 export function referralGraph(state: DbState, userId: string): ReferralGraphPayload | null {
   const user = state.users.find((u) => u.id === userId);
   if (!user) return null;
+  expireVouchers(state);
   const byId = usersById(state);
   const stats = computeReferralStats(user.id, state.referralEdges, byId);
   const hasVote = state.votes.some((v) => v.user_id === user.id);
@@ -585,6 +819,9 @@ export function referralGraph(state: DbState, userId: string): ReferralGraphPayl
     edges,
     vouchers: state.vouchers.filter((v) => v.user_id === user.id),
     badges: state.badges.filter((b) => b.user_id === user.id),
+    // MF-04/MF-02: attribuzione personale e claim ricevuti
+    attribution: attributedRevenue(state, userId),
+    claims: listClaims(state, userId),
     referralCode: user.referral_code,
     referralLink: `/iscriviti?ref=${user.referral_code}`,
     inviteLink: `/invito/${user.referral_code}`,
@@ -627,6 +864,101 @@ export function referralLeaderboard(state: DbState, limit = 10): ReferralLeaderR
     .filter((r) => r.directValidated > 0)
     .sort((a, b) => b.impactScore - a.impactScore || b.directValidated - a.directValidated);
   return rows.slice(0, limit);
+}
+
+// ── MF-04/MF-10: metriche di attribuzione ────────────────────────────────────
+
+export interface ChannelMetrics {
+  channel: AttributionMethod | 'n/d';
+  invites: number;
+  validated: number;
+  bookings: number;
+  /** Inviti distinti che hanno generato almeno una prenotazione. */
+  convertedInvites: number;
+  revenue: number;
+  conversionRate: number;
+}
+
+export function marketingMetrics(state: DbState) {
+  const channels = new Map<string, ChannelMetrics>();
+  const bucket = (key: string): ChannelMetrics => {
+    const found = channels.get(key);
+    if (found) return found;
+    const created: ChannelMetrics = {
+      channel: key as ChannelMetrics['channel'],
+      invites: 0,
+      validated: 0,
+      bookings: 0,
+      convertedInvites: 0,
+      revenue: 0,
+      conversionRate: 0,
+    };
+    channels.set(key, created);
+    return created;
+  };
+
+  for (const e of state.referralEdges) {
+    const key = e.method ?? 'n/d';
+    const row = bucket(key);
+    row.invites += 1;
+    if (e.status === 'validated') row.validated += 1;
+  }
+  const convertedByChannel = new Map<string, Set<string>>();
+  for (const b of state.experienceBookings) {
+    if (b.status !== 'booked' || !b.referral_edge_id) continue;
+    const edge = state.referralEdges.find((e) => e.id === b.referral_edge_id);
+    const key = edge?.method ?? 'n/d';
+    const row = bucket(key);
+    row.bookings += 1;
+    row.revenue += b.amount_eur;
+    const set = convertedByChannel.get(key) ?? new Set<string>();
+    set.add(b.referral_edge_id);
+    convertedByChannel.set(key, set);
+  }
+  const rows = [...channels.values()].map((r) => {
+    const converted = convertedByChannel.get(String(r.channel))?.size ?? 0;
+    return {
+      ...r,
+      convertedInvites: converted,
+      revenue: Math.round(r.revenue * 100) / 100,
+      // Conversione = inviti distinti convertiti / inviti validati (max 100%).
+      conversionRate: r.validated > 0 ? Math.round((converted / r.validated) * 1000) / 10 : 0,
+    };
+  });
+  const totalInvites = rows.reduce((a, r) => a + r.invites, 0);
+  const totalValidated = rows.reduce((a, r) => a + r.validated, 0);
+  const totalBookings = rows.reduce((a, r) => a + r.bookings, 0);
+  const totalConverted = rows.reduce((a, r) => a + r.convertedInvites, 0);
+  const totalRevenue = Math.round(rows.reduce((a, r) => a + r.revenue, 0) * 100) / 100;
+  return {
+    channels: rows.sort((a, b) => b.revenue - a.revenue || b.invites - a.invites),
+    totals: {
+      invites: totalInvites,
+      validated: totalValidated,
+      bookings: totalBookings,
+      revenue: totalRevenue,
+      validationRate: totalInvites > 0 ? Math.round((totalValidated / totalInvites) * 1000) / 10 : 0,
+      convertedInvites: totalConverted,
+      conversionRate: totalValidated > 0 ? Math.round((totalConverted / totalValidated) * 1000) / 10 : 0,
+      kFactor: totalInvites > 0 && state.users.length > 0 ? Math.round((totalValidated / state.users.length) * 100) / 100 : 0,
+    },
+  };
+}
+
+/** Attribuzione personale: prenotazioni e fatturato generati dal referrer (MF-04). */
+export function attributedRevenue(state: DbState, userId: string) {
+  const bookings = state.experienceBookings.filter(
+    (b) => b.status === 'booked' && b.attributed_referrer_id === userId,
+  );
+  const revenue = Math.round(bookings.reduce((a, b) => a + b.amount_eur, 0) * 100) / 100;
+  const edges = state.referralEdges.filter((e) => e.referrer_id === userId);
+  const validated = edges.filter((e) => e.status === 'validated').length;
+  return {
+    bookings: bookings.length,
+    revenue,
+    convertedInvites: edges.filter((e) => e.converted_at).length,
+    conversionRate: validated > 0 ? Math.round((bookings.length / validated) * 1000) / 10 : 0,
+  };
 }
 
 /** Verifica pubblica di un certificato: token firmato + record nel registro badge. */
@@ -992,10 +1324,56 @@ export function hasPrizeDiscount(user: User): boolean {
   return TIER_ORDER.indexOf(user.status_tier) >= TIER_ORDER.indexOf('taste_ambassador');
 }
 
+/** Prezzo potenziale: serve alla UI prima della prenotazione (MF-05). */
 export function bookingPrice(user: User, priceEur: number, seats: number) {
   const base = Math.round(priceEur * seats * 100) / 100;
   const discount = hasPrizeDiscount(user) ? Math.round(base * 0.2 * 100) / 100 : 0;
   return { base, discount, amount: Math.round((base - discount) * 100) / 100 };
+}
+
+/** MF-05: scadenzario dei premi, valutato in lettura. */
+export function expireVouchers(state: DbState): number {
+  const now = new Date().toISOString();
+  let expired = 0;
+  for (const v of state.vouchers) {
+    if (v.status === 'issued' && v.expires_at && v.expires_at < now) {
+      v.status = 'expired';
+      expired += 1;
+      logEvent(state, 'voucher_expired', { userId: v.user_id, meta: { voucher_id: v.id, reward_type: v.reward_type } });
+    }
+  }
+  if (expired > 0) persistSoon(state);
+  return expired;
+}
+
+/**
+ * MF-05: un solo beneficio 20%, consumato dal voucher. Chi ha già usato il
+ * premio paga il prezzo pieno: niente doppio sconto.
+ */
+export function resolveBookingBenefit(state: DbState, user: User, exp: TourismExperience, seats: number) {
+  expireVouchers(state);
+  const base = Math.round(exp.price_eur * seats * 100) / 100;
+  if (!hasPrizeDiscount(user)) {
+    return { base, discount: 0, amount: base, voucher: null as RewardVoucher | null, reason: 'nessun premio' };
+  }
+  const now = new Date().toISOString();
+  const voucher =
+    state.vouchers.find(
+      (v) =>
+        v.user_id === user.id &&
+        v.reward_type === 'discount_20_percent' &&
+        v.status === 'issued' &&
+        (!v.expires_at || v.expires_at > now) &&
+        (v.venue_id === null || v.venue_id === exp.venue_id),
+    ) ?? null;
+  const discount = voucher ? Math.round(base * 0.2 * 100) / 100 : 0;
+  return {
+    base,
+    discount,
+    amount: Math.round((base - discount) * 100) / 100,
+    voucher,
+    reason: voucher ? 'premio 20% applicato' : 'premio 20% già utilizzato',
+  };
 }
 
 /**
@@ -1047,6 +1425,12 @@ export function bookExperience(
   );
   if (existing) return { ok: false, reason: 'prenotazione già attiva per questa esperienza' };
 
+  // MF-04: la prenotazione si attribuisce al referral validato dell'utente.
+  const attribution = state.referralEdges.find(
+    (e) => e.referred_id === user.id && e.status === 'validated' && e.depth_level === 1,
+  );
+  const benefit = resolveBookingBenefit(state, user, exp, seats);
+
   const booking: ExperienceBooking = {
     id: newId('bk'),
     user_id: user.id,
@@ -1054,15 +1438,42 @@ export function bookExperience(
     seats,
     status: 'booked',
     created_at: new Date().toISOString(),
+    referral_edge_id: attribution?.id ?? null,
+    attributed_referrer_id: attribution?.referrer_id ?? null,
+    amount_eur: benefit.amount,
   };
   state.experienceBookings.push(booking);
   exp.booked += seats;
   user.xp_points += xpForAction('booking');
 
-  // Sempre: la prenotazione emette il QR di presenza. Il livello di premio
-  // raggiunto (dal 20% in su) applica lo sconto sull'importo dovuto.
+  // MF-05: il voucher si consuma qui, una sola volta.
+  if (benefit.voucher) {
+    benefit.voucher.status = 'redeemed';
+    benefit.voucher.redeemed_at = booking.created_at;
+    benefit.voucher.used_on_booking_id = booking.id;
+    logEvent(state, 'voucher_redeemed', {
+      userId: user.id,
+      meta: { voucher_id: benefit.voucher.id, booking_id: booking.id, amount: benefit.amount },
+    });
+  }
+  if (attribution) {
+    if (!attribution.converted_at) attribution.converted_at = booking.created_at;
+    logEvent(state, 'booking_attributed', {
+      userId: user.id,
+      code: referralCodeOf(state, attribution.referrer_id),
+      channel: attribution.method,
+      meta: { edge_id: attribution.id, booking_id: booking.id, amount: benefit.amount, experience_id: experienceId },
+    });
+  }
+  logEvent(state, 'booking_created', {
+    userId: user.id,
+    channel: attribution?.method ?? null,
+    meta: { booking_id: booking.id, amount: benefit.amount, attributed: Boolean(attribution) },
+  });
+
+  // Sempre: la prenotazione emette il QR di presenza.
   const type = accreditationTypeFor(user, exp);
-  const price = bookingPrice(user, exp.price_eur, seats);
+  const price = { base: benefit.base, discount: benefit.discount, amount: benefit.amount };
   const paid = paymentMethod === 'online';
   const now = new Date().toISOString();
   const id = newId('acc');

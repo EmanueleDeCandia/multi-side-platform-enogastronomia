@@ -140,7 +140,10 @@ La P6 è la controprova positiva: la crittografia è corretta, il problema è **
 | Health check operativo | `src/app/api/health/route.ts` | Stato storage, schema atteso, segreto configurato, conteggi (nessun PII) |
 | Header di sicurezza | `next.config.mjs` | `Referrer-Policy: no-referrer` (protegge i token nel path), `nosniff`, `Permissions-Policy`, `poweredByHeader: false` |
 | Backup prima del reset | `src/lib/store.ts` | Copia `data/db.json.bak-<timestamp>` (max 5) prima di qualunque riavvio da seed |
-| Test e build | — | 77/77 verdi, typecheck e build puliti |
+| Endpoint utenti chiuso | `src/app/api/auth/users/route.ts` | P0-2: elenco con email solo per lo staff (403 agli altri) |
+| Riscatto voucher autenticato | `src/app/api/vouchers/redeem/route.ts` | P2: solo la struttura proprietaria, con audit; niente riscatto anonimo |
+| Rate limiting di base | `src/lib/ratelimit.ts` | Registrazione, lookup codici, claim, riscatto (in-memory) |
+| Test e build | — | 102/102 verdi, typecheck e build puliti |
 
 Questi interventi **riducono il danno**, non chiudono i P0.
 

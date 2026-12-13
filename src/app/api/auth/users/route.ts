@@ -1,7 +1,12 @@
 import { db } from '@/lib/store';
-import { json } from '@/lib/api';
+import { authUser, json } from '@/lib/api';
 
-export async function GET() {
+// P0-2 della revisione: l'elenco utenti (con email) non è più pubblico.
+export async function GET(req: Request) {
+  const actor = authUser(req);
+  if (!actor || actor.role !== 'admin') {
+    return json({ ok: false, error: 'elenco utenti riservato allo staff' }, 403);
+  }
   const state = db();
   return json({
     ok: true,

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/client';
 import ReferralTracker from '@/components/ReferralTracker';
+import ClaimPanel from '@/components/ClaimPanel';
 import QrCode from '@/components/QrCode';
 import { TIER_LABELS } from '@/lib/labels';
 import type { Tier } from '@/lib/types';
@@ -39,7 +40,24 @@ interface ProfileData {
   stats: { directValidated: number; depth2Validated: number; vipInNetwork: boolean; totalValidated: number };
   direct: Array<{ status: string; referred: { name: string; role: string } | null }>;
   depth2: Array<{ status: string; referred: { name: string; role: string } | null }>;
-  vouchers: Array<{ id: string; reward_type: string; qr_token: string; status: string; venue_id: string | null }>;
+  vouchers: Array<{
+    id: string;
+    reward_type: string;
+    qr_token: string;
+    status: string;
+    venue_id: string | null;
+    expires_at?: string | null;
+    used_on_booking_id?: string | null;
+  }>;
+  attribution?: { bookings: number; revenue: number; convertedInvites: number; conversionRate: number };
+  claims?: Array<{
+    edge_id: string;
+    referred_name: string;
+    status: 'pending' | 'validated';
+    confirmed: boolean;
+    has_activity: boolean;
+    created_at: string;
+  }>;
   badges: Array<{ id: string; code: string; label: string; type: string; verification_hash: string }>;
 }
 
@@ -189,6 +207,24 @@ export default function ProfilePage() {
             </div>
 
             <div className="panel">
+              <div className="panel-head"><h3>Attribuzione, claim e fatturato</h3></div>
+              <div className="panel-body">
+                {data.attribution ? (
+                  <div className="kv" style={{ marginBottom: 12 }}>
+                    <div><b>{data.attribution.bookings}</b><span>Prenotazioni attribuite</span></div>
+                    <div><b>€ {data.attribution.revenue}</b><span>Fatturato attribuito</span></div>
+                    <div><b>{data.attribution.conversionRate}%</b><span>Conversione</span></div>
+                  </div>
+                ) : null}
+                <ClaimPanel
+                  hasReferrer={Boolean(data.upline)}
+                  claims={data.claims ?? []}
+                  onChanged={() => api<ProfileData>('/api/referral/me').then(setData).catch(() => {})}
+                />
+              </div>
+            </div>
+
+            <div className="panel">
               <div className="panel-head"><h3>Portafoglio voucher QR</h3></div>
               <div className="panel-body">
                 {vouchers.length === 0 ? (
@@ -201,7 +237,17 @@ export default function ProfilePage() {
                           {v.reward_type === 'discount_20_percent' ? 'Sconto 20%' : 'Pernottamento gratuito'}
                         </div>
                         <div className="v-meta">
-                          Stato: {v.status} · {v.venue_id ? 'Struttura specifica' : 'Circuito regionale'}
+                          Stato:{' '}
+                          {v.status === 'issued'
+                            ? 'disponibile'
+                            : v.status === 'redeemed'
+                              ? v.used_on_booking_id
+                                ? 'utilizzato in prenotazione'
+                                : 'riscattato in struttura'
+                              : 'scaduto'}
+                          {' · '}
+                          {v.venue_id ? 'Struttura specifica' : 'Circuito regionale'}
+                          {v.expires_at ? ` · scade il ${new Date(v.expires_at).toLocaleDateString('it-IT')}` : ''}
                         </div>
                         <div className="mono" style={{ marginTop: 6 }}>{v.qr_token.slice(0, 40)}…</div>
                       </div>

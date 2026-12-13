@@ -17,6 +17,8 @@ export function authUser(req: Request): User | null {
   return getUser(db(), id);
 }
 
+export { clientIp } from './ratelimit';
+
 export function deviceId(req: Request): string {
   return req.headers.get('x-device-id') ?? 'dev_browser';
 }

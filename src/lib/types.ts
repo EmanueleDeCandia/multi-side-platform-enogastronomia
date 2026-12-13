@@ -99,6 +99,9 @@ export interface Vote {
 
 export type ReferralValidationSource = 'vote' | 'ugc' | 'vip_invite';
 
+/** Come è nata l'attribuzione: link, codice digitato, claim post-iscrizione, staff in struttura. */
+export type AttributionMethod = 'link' | 'manual' | 'claim' | 'staff';
+
 export interface ReferralEdge {
   id: string;
   referrer_id: string;
@@ -112,6 +115,12 @@ export interface ReferralEdge {
   /** Audit trail: quando e come l'invito è stato validato (§4.3). */
   validated_at: string | null;
   validation_source: ReferralValidationSource | null;
+  /** MF-01/MF-02: metodo di attribuzione e conferma del claim da parte del referrer. */
+  method: AttributionMethod | null;
+  claim_confirmed_at: string | null;
+  claim_confirmed_by: string | null;
+  /** MF-04: prima prenotazione attribuita a questo edge. */
+  converted_at: string | null;
 }
 
 /** Sfida di Variazione lanciata da una struttura su una propria ricetta (§3.2). */
@@ -135,6 +144,10 @@ export interface ExperienceBooking {
   seats: number;
   status: 'booked' | 'cancelled';
   created_at: string;
+  /** MF-04: attribuzione della prenotazione al referral che ha portato l'utente. */
+  referral_edge_id: string | null;
+  attributed_referrer_id: string | null;
+  amount_eur: number;
 }
 
 export type AccreditationType = 'visitor' | 'showcooking' | 'popular_jury' | 'vip_guest';
@@ -188,6 +201,10 @@ export interface RewardVoucher {
   status: 'issued' | 'redeemed' | 'expired';
   issued_at: string;
   redeemed_at: string | null;
+  /** MF-05: scadenza del premio e tracciamento del consumo al checkout. */
+  expires_at: string | null;
+  used_on_booking_id: string | null;
+  value_pct: number;
 }
 
 export interface UgcVariation {
@@ -283,6 +300,27 @@ export interface TableQr {
   created_at: string;
 }
 
+/** MF-10: eventi di funnel per la dashboard marketing. */
+export interface MarketingEvent {
+  id: string;
+  type:
+    | 'register_with_code'
+    | 'code_invalid'
+    | 'claim_submitted'
+    | 'claim_confirmed'
+    | 'referral_validated'
+    | 'voucher_issued'
+    | 'voucher_redeemed'
+    | 'voucher_expired'
+    | 'booking_created'
+    | 'booking_attributed';
+  user_id: string | null;
+  code: string | null;
+  channel: AttributionMethod | null;
+  at: string;
+  meta: Record<string, unknown>;
+}
+
 export interface DbState {
   schema_version: number;
   users: User[];
@@ -299,6 +337,7 @@ export interface DbState {
   experiences: TourismExperience[];
   experienceBookings: ExperienceBooking[];
   accreditations: EventAccreditation[];
+  marketingEvents: MarketingEvent[];
   pressBookings: PressBooking[];
   surveys: SurveyResponse[];
   flags: FeatureFlag[];

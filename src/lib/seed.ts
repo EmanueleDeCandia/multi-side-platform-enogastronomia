@@ -2,13 +2,14 @@
 // province, utenti test per ogni livello (incluso Carismatico del Gusto e
 // Community Chef), esperienze turistiche, ingredienti per periodo storico.
 
-import type { DbState, Recipe, TimelineIngredient, User } from './types';
+import type {
+  ReferralEdge, DbState, Recipe, TimelineIngredient, User } from './types';
 import { signToken, newId } from './domain';
 
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -59,6 +60,8 @@ export function buildSeed(): DbState {
   // u_chef: 6 diretti (community chef con rete attiva)
   for (let i = 1; i <= 6; i++) mk(`u_h_f${i}`, `Amico Chef ${i}`);
 
+  mk('u_conv_1', 'Paolo in presenza');
+  mk('u_claim_1', 'Giulia al tavolo');
   mk('u_pend_1', 'Marco in attesa di voto');
   mk('u_pend_2', 'Chiara in attesa di voto');
   mk('u_v_f1', 'Amico diretto di Luca');
@@ -86,6 +89,10 @@ export function buildSeed(): DbState {
     created_at: createdAt,
     validated_at: status === 'validated' ? createdAt : null,
     validation_source: status === 'validated' ? ('vote' as const) : null,
+    method: 'link' as ReferralEdge['method'],
+    claim_confirmed_at: null,
+    claim_confirmed_by: null,
+    converted_at: null as string | null,
   });
 
   const referralEdges = [
@@ -107,7 +114,17 @@ export function buildSeed(): DbState {
     edge('u_votante', 'u_pend_1', 1, null, 'pending', '2025-10-28T18:40:00.000Z'),
     edge('u_v_f1', 'u_v_g1', 2, null, 'validated', '2025-10-19T11:05:00.000Z'),
     edge('u_ambasciatore', 'u_pend_2', 1, null, 'pending', '2025-10-30T08:15:00.000Z'),
+    // MF-04: prenotazione attribuita al referrer (fatturato tracciato)
+    edge('u_chef', 'u_conv_1', 1),
+    // MF-02: claim in presenza in attesa di conferma del referrer
+    edge('u_ambasciatore', 'u_claim_1', 1, null, 'pending', '2025-11-02T19:30:00.000Z'),
   ];
+
+  const convEdge = referralEdges.find((e) => e.referred_id === 'u_conv_1')!;
+  convEdge.converted_at = '2025-11-03T12:20:00.000Z';
+  convEdge.method = 'staff' as const;
+  const claimEdge = referralEdges.find((e) => e.referred_id === 'u_claim_1')!;
+  claimEdge.method = 'claim' as const;
 
   const venues = [
     { id: 'v_bellini', owner_user_id: 'u_ristoratore', name: 'Osteria Bellini', type: 'restaurant' as const, province: 'AN' as const, town: 'Ancona', visibility_score: 82, description: 'Cucina di mare e di terra della Riviera del Conero, stoccafisso e Verdicchio.' },
@@ -369,26 +386,39 @@ export function buildSeed(): DbState {
     },
   ];
 
+  // MF-05: scadenze esplicite (90 gg sconto, 180 gg pernottamento) e consumo al checkout.
+  const EXP_SOON = '2027-06-30T23:59:59.000Z';
   const vouchers: DbState['vouchers'] = [
     {
       id: 'vou_1', user_id: 'u_ambasciatore', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_1' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20,
     },
     {
       id: 'vou_2', user_id: 'u_mecenate', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_2' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20,
     },
     {
       id: 'vou_3', user_id: 'u_mecenate', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_3' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100,
     },
     {
       id: 'vou_4', user_id: 'u_carismatico', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_4' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20,
     },
     {
       id: 'vou_5', user_id: 'u_carismatico', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_5' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100,
+    },
+    {
+      // esempio di premio scaduto: non riutilizzabile, resta nel portafoglio per audit
+      id: 'vou_6', user_id: 'u_mecenate', venue_id: null, reward_type: 'free_overnight_stay',
+      qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_6' }), status: 'expired', issued_at: '2024-11-01T10:00:00.000Z', redeemed_at: null,
+      expires_at: '2025-05-01T10:00:00.000Z', used_on_booking_id: null, value_pct: 100,
     },
   ];
 
@@ -419,14 +449,23 @@ export function buildSeed(): DbState {
     {
       id: 'bk_1', user_id: 'u_chef', experience_id: 'exp_5', seats: 2,
       status: 'booked', created_at: '2025-10-27T09:00:00.000Z',
+      referral_edge_id: null, attributed_referrer_id: null, amount_eur: 50,
     },
     {
       id: 'bk_2', user_id: 'u_carismatico', experience_id: 'exp_5', seats: 2,
       status: 'booked', created_at: '2025-10-27T09:05:00.000Z',
+      referral_edge_id: null, attributed_referrer_id: null, amount_eur: 50,
     },
     {
       id: 'bk_3', user_id: 'u_ambasciatore', experience_id: 'exp_1', seats: 2,
       status: 'booked', created_at: '2025-10-29T16:40:00.000Z',
+      referral_edge_id: null, attributed_referrer_id: null, amount_eur: 90,
+    },
+    {
+      // MF-04: prenotazione attribuita al referral (u_chef → u_conv_1)
+      id: 'bk_4', user_id: 'u_conv_1', experience_id: 'exp_4', seats: 1,
+      status: 'booked', created_at: '2025-11-03T12:20:00.000Z',
+      referral_edge_id: convEdge.id, attributed_referrer_id: 'u_chef', amount_eur: 95,
     },
   ];
 
@@ -452,7 +491,7 @@ export function buildSeed(): DbState {
       id: 'acc_3', user_id: 'u_ambasciatore', experience_id: 'exp_1', booking_id: 'bk_3',
       type: 'visitor', status: 'issued',
       payment_method: 'onsite', payment_status: 'due',
-      price_eur: 90, discount_eur: 18, amount_eur: 72,
+      price_eur: 90, discount_eur: 0, amount_eur: 90,
       qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_3' }),
       created_at: '2025-10-29T16:40:00.000Z', confirmed_at: null, paid_at: null,
     },
@@ -532,6 +571,7 @@ export function buildSeed(): DbState {
     experiences,
     experienceBookings,
     accreditations,
+    marketingEvents: [],
     pressBookings: [],
     surveys: [],
     flags: [

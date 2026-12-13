@@ -94,7 +94,7 @@ correzioni sono pianificate come MF-01…MF-11.
 | 22 | Certificati digitali verificabili e condivisibili | **I** | Token HMAC + `/verifica/[hash]` |
 | 23 | `referral_token` firmato per ogni invito | **I** | `signToken`, test su tutti gli edge |
 | 24 | Validazione solo dopo registrazione + voto/UGC | **I** | `markReferralValidated` con sorgente; unica eccezione documentata: accettazione di invito VIP nominativo (partecipazione attiva) |
-| 25 | Anti-sybil: rate limiting, unicità IP, blocco auto-referral | **P** | Auto-referral bloccato e max 3 account/dispositivo; mancano rate limiting e verifica IP/OTP reale |
+| 25 | Anti-sybil: rate limiting, unicità IP, blocco auto-referral | **P** | Auto-referral e device limit; da questa iterazione rate limiting su registrazione/claim/lookup/riscatto; mancano verifica IP/OTP reale e fingerprint server-side |
 | 26 | Audit trail completo sull'albero | **I** | `validated_at`, `validation_source`, token, uplink, tabella di audit |
 
 ### §5 UGC / Community Chef
@@ -211,7 +211,7 @@ dall'organizzatore all'ingresso).
 
 ## 4. Test automatici
 
-`npm test` → **77/77 verdi**, `npm run build` e `npm run typecheck` puliti.
+`npm test` → **102/102 verdi**, `npm run build` e `npm run typecheck` puliti.
 
 | Area | Test |
 | --- | --- |
@@ -225,6 +225,7 @@ dall'organizzatore all'ingresso).
 | Composer B2B | ownership, ingredienti senza produttore, titolo corto, filiera preservata, visibilità struttura |
 | Itinerario | tappe per provincia senza duplicati, esperienze collegate, somma prezzi, fallback classifica |
 | Press kit | contenuti del dossier, varianti adottate con autore, ricetta inesistente |
+| Marketing Wave 0 | normalizzazione codici e lookup, claim (finestra, unicità, conferma, device), attribuzione prenotazioni, premi monouso con scadenza, rate limit, eventi di funnel |
 | QR di presenza | tipologia per ruolo/tier, QR per votanti e non votanti, sconto 20% dal primo premio, pagamenti online/alla presenza, token manomesso, conferma e pagamento di terzi, idempotenza, check-in con incasso, roster |
 | Anti-frode | voto unico, auto-referral, max 3 account per dispositivo |
 | Client | storage bloccato nell'iframe, retry su 401, propagazione errori |
@@ -259,6 +260,23 @@ Sintesi della revisione di prodotto (dettaglio in [`PIANO_MARKETING_FEATURE.md`]
 
 Piano operativo: 14 feature in 4 ondate (W0 con il piano di implementazione, poi presenza,
 campagne, sperimentazione), con north star *prenotazioni attribuite ogni 1.000 inviti validati*.
+
+---
+
+## 4-ter. Wave 0 del piano marketing implementata
+
+Dettaglio e stato per feature: [`PIANO_MARKETING_FEATURE.md`](PIANO_MARKETING_FEATURE.md).
+
+| Feature | Implementazione | Evidenza |
+| --- | --- | --- |
+| MF-01 Codice robusto | Normalizzazione (maiuscole, separatori, O→0, I/L→1), lookup `GET /api/referral/code/[code]` con nome abbreviato (`Luca M.`), errori espliciti senza bloccare l'iscrizione, alfabeto Crockford a 8 caratteri con unicità | prova live: `votant` → referrer riconosciuto; `ZZZZZZZZ` → `referralIssue: not_found` |
+| MF-02 Claim | `POST /api/referral/claim` (14 giorni, device diverso, un claim), conferma referrer `POST /api/referral/claims/[id]/confirm`, validazione immediata se l'invitato ha già votato, pannello claim in profilo e referral | prova live: claim → conferma → stato `pending` (nessun voto ancora) |
+| MF-04 Attribuzione prenotazioni | `referral_edge_id`, `attributed_referrer_id`, `converted_at`, fatturato per referrer, metriche per canale | `u_conv_1` prenota → attribuito a `u_chef`; fatturato €155; conversione per canale |
+| MF-05 Premi monouso | Voucher consumato al checkout (`used_on_booking_id`), scadenza 90/180 giorni, `expireVouchers`, riscatto autenticato dalla struttura | ambasciatore: €180 −20% = €144 con voucher `redeemed`; seconda prenotazione €60 a prezzo pieno |
+| MF-11 base | Rate limit (registrazione 10/min, lookup 30/min, claim 5/h, riscatto 30/min), audit eventi | test dedicati su `rateLimit` |
+| P0 parziali | `/api/auth/users` solo staff, riscatto voucher autenticato e vincolato alla struttura, `nosniff`/`no-referrer` | probe 403 senza admin; 401 al riscatto anonimo |
+
+Test: **102** (25 nuovi in `tests/marketing.test.ts`). Restano fuori Wave 0: auth reale, Postgres, notifiche email.
 
 ---
 

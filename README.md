@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 77 test (dominio, referral, sfide, composer, itinerari, accrediti, client)
+npm test           # 102 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, client)
 npm run typecheck
 npm run build
 ```
@@ -66,6 +66,9 @@ GET  /api/referral/me               GET  /api/referral/leaderboard
 GET  /api/itinerary                 POST /api/recipes (composer B2B completo)
 POST /api/experiences/[id]/book     GET  /api/accreditations
 GET  /api/health                    POST /api/accreditations/confirm
+GET  /api/referral/code/[code]      POST /api/referral/claim
+GET  /api/referral/claims           POST /api/referral/claims/[id]/confirm
+GET  /api/referral/metrics
 POST /api/accreditations/pay
 POST /api/accreditations/[id]/checkin
 GET  /api/venues/[id]/accreditations
@@ -91,6 +94,15 @@ roster in dashboard, che è consentito solo a presenza confermata e pagamento re
 Tipologie: `visitor` (ogni prenotazione), `showcooking` (Community Chef), `vip_guest`
 (Carismatico del Gusto), `popular_jury` (Mecenate, Opinion Leader, chef pro, critica) sui
 soli eventi dal vivo.
+
+### Attribuzione referral (Wave 0 marketing)
+
+Il codice invito è normalizzato (maiuscole, spazi, O/0, I/L) e verificato prima
+dell'invio, con conferma “Invitato da …”. Chi si iscrive senza codice può fare
+**claim entro 14 giorni**, con conferma del referrer. Le prenotazioni vengono
+**attribuite** al referral validato (`referral_edge_id`) e il fatturato è leggibile
+per canale (`/api/referral/metrics`). Il premio 20% è **unico**: si consuma come
+voucher al checkout e scade dopo 90 giorni (180 per il pernottamento).
 
 ### Sfide di Variazione
 

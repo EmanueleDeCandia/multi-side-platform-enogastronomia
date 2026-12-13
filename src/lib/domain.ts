@@ -44,8 +44,50 @@ export function newId(prefix: string): string {
   return `${prefix}_${randomBytes(6).toString('hex')}`;
 }
 
-export function newReferralCode(): string {
-  return randomBytes(4).toString('hex').toUpperCase();
+// Alfabeto Crockford Base32: niente I, L, O, U → codici dettabili al telefono.
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const REFERRAL_CODE_LENGTH = 8;
+
+/** Normalizza un codice digitato: maiuscole, senza separatori, caratteri ambigui risolti. */
+export function normalizeReferralCode(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1');
+}
+
+export function newReferralCode(existing: string[] = []): string {
+  const taken = new Set(existing.map((c) => normalizeReferralCode(c)));
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const bytes = randomBytes(REFERRAL_CODE_LENGTH);
+    let code = '';
+    for (let i = 0; i < REFERRAL_CODE_LENGTH; i += 1) {
+      code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+    }
+    if (!taken.has(normalizeReferralCode(code))) return code;
+  }
+  throw new Error('impossibile generare un codice referral univoco');
+}
+
+/** Nome abbreviato per la conferma “Invitato da …” (privacy: niente cognome pieno). */
+export function maskName(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.`;
+}
+
+/** Finestra di claim dopo l'iscrizione (MF-02). */
+export const CLAIM_WINDOW_DAYS = 14;
+/** Scadenze dei premi (MF-05). */
+export const VOUCHER_TTL_DAYS: Record<string, number> = {
+  discount_20_percent: 90,
+  free_overnight_stay: 180,
+};
+
+export function addDays(date: Date, days: number): string {
+  return new Date(date.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
 }
 
 // ── Grafo referral ────────────────────────────────────────────────────────────
@@ -163,6 +205,10 @@ export function redeemVoucher(
   if (!v) return { ok: false, reason: 'voucher non trovato' };
   if (v.status === 'redeemed') return { ok: false, reason: 'voucher già riscattato (uso duplicato bloccato)' };
   if (v.status === 'expired') return { ok: false, reason: 'voucher scaduto' };
+  if (v.expires_at && v.expires_at < new Date().toISOString()) {
+    v.status = 'expired';
+    return { ok: false, reason: 'voucher scaduto' };
+  }
   // Il voucher di circuito (venue_id null) è riscattabile in qualsiasi struttura aderente;
   // quello legato a una venue specifica solo in quella.
   if (v.venue_id !== null && v.venue_id !== venueId) {

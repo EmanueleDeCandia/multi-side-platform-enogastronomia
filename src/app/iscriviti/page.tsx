@@ -13,23 +13,75 @@ function RegisterForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
+  const [warning, setWarning] = useState('');
+  const [codeState, setCodeState] = useState<{
+    status: 'idle' | 'checking' | 'valid' | 'invalid';
+    referrerName?: string;
+    message?: string;
+  }>({ status: 'idle' });
+  const viaLink = Boolean(params.get('ref'));
 
   useEffect(() => {
     const r = params.get('ref');
     if (r) setRef(r);
   }, [params]);
 
+  // MF-01: verifica del codice mentre si digita, con conferma “Invitato da …”.
+  useEffect(() => {
+    const value = ref.trim();
+    if (value.length < 4) {
+      setCodeState({ status: 'idle' });
+      return;
+    }
+    setCodeState({ status: 'checking' });
+    const timer = setTimeout(() => {
+      api<{ valid: boolean; referrerName?: string; reason?: string }>(
+        `/api/referral/code/${encodeURIComponent(value)}`,
+      )
+        .then((d) =>
+          d.valid
+            ? setCodeState({ status: 'valid', referrerName: d.referrerName })
+            : setCodeState({ status: 'invalid', message: d.reason ?? 'codice non riconosciuto' }),
+        )
+        .catch((e: Error) => setCodeState({ status: 'invalid', message: e.message }));
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [ref]);
+
   const submit = async () => {
     setBusy(true);
     setError('');
     try {
-      const d = await api<{ user: { id: string; referral_code: string }; edge: unknown }>('/api/auth/register', {
+      const d = await api<{
+        user: { id: string; referral_code: string };
+        edge: unknown;
+        referralIssue: 'not_found' | 'self' | 'already' | null;
+        referrerName: string | null;
+      }>('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ name, email, referral_code: ref || undefined }),
+        body: JSON.stringify({
+          name,
+          email,
+          referral_code: ref.trim() || undefined,
+          via: viaLink ? 'link' : 'manual',
+        }),
       });
       setCurrentUserId(d.user.id);
-      setDone(`Registrazione completata. Il tuo codice referral è ${d.user.referral_code}. ${d.edge ? 'Invito collegato al tuo referrer: vota per validarlo.' : ''}`);
-      setTimeout(() => router.push('/profilo'), 1600);
+      setDone(
+        `Registrazione completata. Il tuo codice referral è ${d.user.referral_code}. ${
+          d.edge ? 'Invito collegato: vota per validarlo.' : ''
+        }`,
+      );
+      if (d.referralIssue) {
+        setWarning(
+          d.referralIssue === 'not_found'
+            ? 'Il codice inserito non è stato riconosciuto: l’iscrizione è attiva, ma il referral non è collegato. Puoi riprovare dal profilo entro 14 giorni.'
+            : d.referralIssue === 'self'
+              ? 'Non puoi usare il tuo stesso codice: il referral non è stato collegato.'
+              : 'Questo invito non può essere collegato.',
+        );
+      }
+      setTimeout(() => router.push('/profilo'), warning ? 4000 : 1600);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -57,17 +109,32 @@ function RegisterForm() {
               </div>
               <div className="field full">
                 <label htmlFor="ref">Codice referral (opzionale — se un amico ti ha invitato)</label>
-                <input id="ref" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Es. A1B2C3" />
+                <input id="ref" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Es. 7K2M9QRT" />
+                {codeState.status === 'checking' ? (
+                  <div className="t-meta">Verifica del codice…</div>
+                ) : null}
+                {codeState.status === 'valid' ? (
+                  <div className="notice ok" style={{ marginTop: 8 }}>
+                    Invitato da <b>{codeState.referrerName}</b>: il referral sarà collegato al tuo account.
+                  </div>
+                ) : null}
+                {codeState.status === 'invalid' ? (
+                  <div className="notice err" style={{ marginTop: 8 }}>
+                    Codice non valido ({codeState.message}). Puoi iscriverti lo stesso e collegarlo dopo dal profilo.
+                  </div>
+                ) : null}
               </div>
             </div>
             {error ? <div className="notice err" style={{ marginTop: 12 }}>{error}</div> : null}
             {done ? <div className="notice ok" style={{ marginTop: 12 }}>{done}</div> : null}
+            {warning ? <div className="notice err" style={{ marginTop: 12 }}>{warning}</div> : null}
             <button className="btn primary" style={{ marginTop: 16 }} disabled={busy || !name.trim() || !email.trim()} onClick={submit}>
               {busy ? 'Registrazione…' : 'Crea account e inizia a votare'}
             </button>
             <p style={{ fontSize: 12, fontWeight: 600, marginTop: 12 }}>
               Registrandoti accetti il regolamento del concorso. Il referral si valida solo
-              quando voti o pubblichi una variante (anti-frode: niente auto-referral).
+              quando voti o pubblichi una variante (anti-frode: niente auto-referral). Se
+              dimentichi il codice, puoi collegarlo entro 14 giorni dal profilo.
             </p>
           </div>
         </div>
