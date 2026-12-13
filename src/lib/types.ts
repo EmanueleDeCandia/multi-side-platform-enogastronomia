@@ -348,12 +348,53 @@ export interface MarketingEvent {
     | 'campaign_created'
     | 'campaign_updated'
     | 'campaign_cap_reached'
-    | 'campaign_budget_exhausted';
+    | 'campaign_budget_exhausted'
+    | 'email_queued'
+    | 'email_sent'
+    | 'email_suppressed';
   user_id: string | null;
   code: string | null;
   channel: AttributionMethod | null;
   at: string;
   meta: Record<string, unknown>;
+}
+
+/** MF-09: comunicazioni transazionali (outbox email) e preferenze di notifica. */
+export type NotificationCategory = 'referral' | 'rewards' | 'bookings' | 'campaigns';
+
+export type NotificationKind =
+  | 'claim_received'
+  | 'claim_confirmed'
+  | 'referral_validated'
+  | 'welcome_reward'
+  | 'voucher_expiring'
+  | 'voucher_used'
+  | 'booking_confirmed'
+  | 'campaign_budget_alert';
+
+export interface Notification {
+  id: string;
+  user_id: string;
+  kind: NotificationKind;
+  category: NotificationCategory;
+  subject: string;
+  body: string;
+  /** Destinatario: in produzione l'indirizzo reale, qui quello dell'account. */
+  email: string;
+  status: 'queued' | 'sent' | 'suppressed';
+  created_at: string;
+  scheduled_at: string;
+  sent_at: string | null;
+  read_at: string | null;
+  /** Chiave di idempotenza: una sola email per evento. */
+  dedupe_key: string;
+  meta: Record<string, unknown>;
+}
+
+export interface NotificationSettings {
+  user_id: string;
+  email_enabled: boolean;
+  categories: Record<NotificationCategory, boolean>;
 }
 
 export interface DbState {
@@ -374,6 +415,8 @@ export interface DbState {
   experienceBookings: ExperienceBooking[];
   accreditations: EventAccreditation[];
   marketingEvents: MarketingEvent[];
+  notifications: Notification[];
+  notificationSettings: NotificationSettings[];
   pressBookings: PressBooking[];
   surveys: SurveyResponse[];
   flags: FeatureFlag[];

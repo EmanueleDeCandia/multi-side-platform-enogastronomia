@@ -311,6 +311,22 @@ cap distinti per tipologia di premio, export CSV per campagna.
 
 ---
 
+## 4-sexies. Wave 3 — lifecycle ed email transazionali (MF-09)
+
+| Aspetto | Implementazione | Evidenza |
+| --- | --- | --- |
+| Outbox | `Notification` con tipo, categoria, oggetto, testo, destinatario, stato (`queued`, `sent`, `suppressed`), `dedupe_key`, date di creazione/Programmazione/invio/lettura; `NotificationSettings` per utente | 4 comunicazioni seed nel profilo di `u_ambasciatore`, `u_conv_1`, `u_a_f1` |
+| Eventi coperti | Claim ricevuto (al referrer), claim confermato (all'invitato), invito validato (a chi ha invitato), premio di benvenuto, premio in scadenza a 7 giorni, premio usato in struttura, prenotazione confermata con QR di presenza, budget campagna ≥80% | prova live: claim → email in coda al referrer; conferma → email all'invitata; voto → "Invito validato" |
+| Preferenze e privacy | Interruttore email + opt-in per categoria (referral, premi, prenotazioni, campagne); le comunicazioni bloccate restano a registro come `suppressed` con evento `email_suppressed` | prova live: opt-out su "premi" → premio di benvenuto registrato come non inviato |
+| Invio | Worker demo `POST /api/notifications/dispatch` (un utente svuota la propria coda, l'admin tutta), idempotente; in produzione job + provider con retry | prova live: 1 in coda → `sent: 1`, secondo dispatch `sent: 0` |
+| Centro notifiche | Sezione "Comunicazioni e notifiche" in `/profilo` (ancora `#comunicazioni`): contatori totali/da leggere/in coda/bloccate, filtri per categoria, dettaglio con data di consegna, "Invia in coda", "Segna tutte come lette", preferenze | pagina 200, riepilogo `{total: 1, queued: 1}` dopo il claim |
+| Osservabilità | `marketingMetrics.email` (totali, coda, inviate, soppresse, per tipo) e contatori nella dashboard `/marketing`; eventi `email_queued`, `email_sent`, `email_suppressed` | dashboard con conteggi live |
+
+Test: **148** totali (15 nuovi in `tests/wave3.test.ts`). Restano fuori: provider SMTP reale, retry/backoff,
+webhook di consegna, doppio opt-in e unsubscribe one-click.
+
+---
+
 ## 5-bis. Idoneità alla produzione
 
 La revisione tecnica completa è in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).

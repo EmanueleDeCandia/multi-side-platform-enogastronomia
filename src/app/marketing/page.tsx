@@ -48,6 +48,7 @@ interface Metrics {
     budgetUsed: number;
   };
   series: Array<{ date: string; invites: number; validated: number; bookings: number }>;
+  email: { total: number; queued: number; sent: number; suppressed: number };
   events: {
     total: number;
     byType: Record<string, number>;
@@ -91,6 +92,9 @@ const EVENT_LABEL: Record<string, string> = {
   voucher_expired: 'Premio scaduto',
   booking_created: 'Prenotazione',
   booking_attributed: 'Prenotazione attribuita',
+  email_queued: 'Email in coda',
+  email_sent: 'Email inviata',
+  email_suppressed: 'Email non inviata (opt-out)',
   campaign_created: 'Campagna creata',
   campaign_updated: 'Campagna aggiornata',
   campaign_cap_reached: 'Cap premi raggiunto',
@@ -362,6 +366,10 @@ export default function MarketingPage() {
                     {EVENT_LABEL[type] ?? type}: {count}
                   </span>
                 ))}
+            </div>
+            <div className="t-meta" style={{ marginBottom: 10 }}>
+              Email transazionali: {data.email.total} totali · {data.email.queued} in coda ·{' '}
+              {data.email.sent} inviate · {data.email.suppressed} bloccate da opt-out.
             </div>
             <table className="table">
               <thead>

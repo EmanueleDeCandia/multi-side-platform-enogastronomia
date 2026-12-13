@@ -2,7 +2,7 @@ import { db, persistSoon } from '@/lib/store';
 import { authUser, json } from '@/lib/api';
 import { redeemVoucher } from '@/lib/domain';
 import { clientIp, rateLimit, tooMany } from '@/lib/ratelimit';
-import { logEvent } from '@/lib/service';
+import { logEvent, queueNotification } from '@/lib/service';
 
 export async function POST(req: Request) {
   // MF-05: il riscatto è un'operazione della struttura, non del possessore del QR.
@@ -30,6 +30,17 @@ export async function POST(req: Request) {
   logEvent(state, 'voucher_redeemed', {
     userId: result.voucher!.user_id,
     meta: { voucher_id: result.voucher!.id, venue_id: venue.id, by: user.id, channel: 'venue' },
+  });
+  // MF-09: il titolare del premio sa che è stato consumato in struttura.
+  queueNotification(state, {
+    userId: result.voucher!.user_id,
+    kind: 'voucher_used',
+    dedupeKey: `voucher_used:${result.voucher!.id}`,
+    meta: {
+      voucher_id: result.voucher!.id,
+      reward: result.voucher!.reward_type === 'welcome_10_percent' ? 'premio di benvenuto -10%' : result.voucher!.reward_type === 'discount_20_percent' ? 'sconto 20%' : 'pernottamento gratuito',
+      experience: venue.name,
+    },
   });
   persistSoon(state);
   return json({ ok: true, voucher: result.voucher });

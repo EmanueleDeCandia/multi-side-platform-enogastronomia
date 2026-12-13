@@ -9,7 +9,7 @@ import { signToken, newId } from './domain';
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -601,6 +601,48 @@ export function buildSeed(): DbState {
     },
   ];
 
+  // MF-09: comunicazioni di esempio per mostrare il centro notifiche nel profilo.
+  const notifications: DbState['notifications'] = [
+    {
+      id: 'ntf_1', user_id: 'u_ambasciatore', kind: 'claim_received', category: 'referral',
+      subject: 'Claim da Giulia al tavolo: conferma l’invito',
+      body: 'Giulia al tavolo si è iscritta e ha indicato il tuo codice invito V0TANT. Se è corretto, conferma il claim dal profilo: solo dopo la conferma l’invito può essere validato con un voto o una variante.',
+      email: 'sara@example.it', status: 'sent', created_at: '2025-11-02T19:30:00.000Z',
+      scheduled_at: '2025-11-02T19:30:00.000Z', sent_at: '2025-11-02T19:30:20.000Z', read_at: '2025-11-03T08:10:00.000Z',
+      dedupe_key: 'claim_received:seed_claim', meta: { edge_id: 'seed_claim', name: 'Giulia al tavolo' },
+    },
+    {
+      id: 'ntf_2', user_id: 'u_ambasciatore', kind: 'referral_validated', category: 'referral',
+      subject: 'Invito validato: Amico Ambasciatore 1',
+      body: 'Amico Ambasciatore 1 ha partecipato al concorso: l’invito è ora validato e conta per i tuoi livelli. Controlla il kit in /kit per invitare altre persone al tavolo.',
+      email: 'sara@example.it', status: 'sent', created_at: '2025-10-20T11:20:00.000Z',
+      scheduled_at: '2025-10-20T11:20:00.000Z', sent_at: '2025-10-20T11:20:15.000Z', read_at: null,
+      dedupe_key: 'referral_validated:seed_a1', meta: { edge_id: 'seed_a1', name: 'Amico Ambasciatore 1' },
+    },
+    {
+      id: 'ntf_3', user_id: 'u_conv_1', kind: 'booking_confirmed', category: 'bookings',
+      subject: 'Prenotazione confermata: Itinerario Inter-Provinciale',
+      body: 'La prenotazione è registrata per 1 persone. Il QR di presenza è nel tuo account: aprirlo permette di confermare la presenza e, se hai scelto il pagamento in loco, di saldare l’importo dovuto.',
+      email: 'u_conv_1@example.it', status: 'queued', created_at: '2025-11-03T12:20:00.000Z',
+      scheduled_at: '2025-11-03T12:20:00.000Z', sent_at: null, read_at: null,
+      dedupe_key: 'booking_confirmed:bk_4', meta: { booking_id: 'bk_4' },
+    },
+    {
+      id: 'ntf_4', user_id: 'u_a_f1', kind: 'welcome_reward', category: 'rewards',
+      subject: 'Premio di benvenuto attivo: -10% per 60 giorni',
+      body: 'Il premio premio di benvenuto -10% è nel tuo portafoglio e scade il 31 dicembre 2026. Si usa una volta sola su una prenotazione dal catalogo esperienze; il 20% del livello resta prioritario.',
+      email: 'u_a_f1@example.it', status: 'sent', created_at: '2025-10-05T09:00:00.000Z',
+      scheduled_at: '2025-10-05T09:00:00.000Z', sent_at: '2025-10-05T09:00:30.000Z', read_at: '2025-10-06T07:40:00.000Z',
+      dedupe_key: 'welcome_reward:vou_7', meta: { voucher_id: 'vou_7' },
+    },
+  ];
+
+  const notificationSettings: DbState['notificationSettings'] = allUsers.map((u) => ({
+    user_id: u.id,
+    email_enabled: true,
+    categories: { referral: true, rewards: true, bookings: true, campaigns: true },
+  }));
+
   return {
     schema_version: SCHEMA_VERSION,
     users: allUsers,
@@ -625,6 +667,8 @@ export function buildSeed(): DbState {
     experienceBookings,
     accreditations,
     marketingEvents: [],
+    notifications,
+    notificationSettings,
     pressBookings: [],
     surveys: [],
     flags: [

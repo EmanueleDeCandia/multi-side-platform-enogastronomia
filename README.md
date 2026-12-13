@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 133 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, wave2, client)
+npm test           # 148 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, wave2, wave3, client)
 npm run typecheck
 npm run build
 ```
@@ -139,6 +139,22 @@ quando cap o budget sono esauriti.
 
 Codici seed: `TEATR0` (spettacolo), `FESTA1` (festival), `EVENT0` (evento ancillare),
 `CANT1N` (esperienza cantine), `A1BERG` (hotel partner).
+
+### Comunicazioni e lifecycle (Wave 3 marketing)
+
+Le email transazionali passano da un **outbox persistente**: ogni evento (claim ricevuto,
+claim confermato, invito validato, premio di benvenuto, premio in scadenza o usato,
+prenotazione confermata, budget campagna all'80%) crea una comunicazione con chiave di
+idempotenza, così non si duplica mai. Le preferenze dell'utente valgono per categoria
+(referral, premi, prenotazioni, campagne) e le comunicazioni bloccate restano a registro
+come `suppressed`.
+
+- `GET /api/notifications` — centro notifiche con riepilogo e preferenze (`?category=`).
+- `PATCH /api/notifications/settings` — interruttore email e opt-in per categoria.
+- `POST /api/notifications/dispatch` — worker demo: consegna la coda (utente: la propria, admin: tutte).
+- `POST /api/notifications/read` — segna come lette.
+- `/profilo#comunicazioni` — sezione "Comunicazioni e notifiche": contatori, filtri, dettaglio con data di invio, invio manuale della coda e preferenze.
+- `/marketing` — contatori email per la redazione (in coda, inviate, bloccate).
 
 ### Sfide di Variazione
 

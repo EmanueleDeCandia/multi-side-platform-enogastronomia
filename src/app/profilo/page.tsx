@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/client';
 import ReferralTracker from '@/components/ReferralTracker';
+import NotificationCenter from '@/components/NotificationCenter';
 import ClaimPanel from '@/components/ClaimPanel';
 import QrCode from '@/components/QrCode';
 import { TIER_LABELS } from '@/lib/labels';
@@ -206,6 +207,18 @@ export default function ProfilePage() {
               </div>
             </div>
 
+            <div className="panel" id="comunicazioni">
+              <div className="panel-head"><h3>Comunicazioni e notifiche</h3></div>
+              <div className="panel-body">
+                <p style={{ fontSize: 12, fontWeight: 700 }}>
+                  Qui vedi le email transazionali collegate al tuo account: claim ricevuti,
+                  inviti validati, premi emessi o in scadenza, prenotazioni. Ogni invio è
+                  tracciato e puoi governare le categorie.
+                </p>
+                <NotificationCenter />
+              </div>
+            </div>
+
             <div className="panel">
               <div className="panel-head"><h3>Attribuzione, claim e fatturato</h3></div>
               <div className="panel-body">
@@ -321,6 +334,7 @@ export default function ProfilePage() {
                 <Link className="btn small" href="/#ricette">Vota una ricetta</Link>
                 <Link className="btn small" href="/#esperienze">Prenota un\u2019esperienza</Link>
                 <Link className="btn small" href="/itinerario">Genera il tuo itinerario</Link>
+                <a className="btn small" href="#comunicazioni">Controlla le comunicazioni</a>
                 <Link className="btn small" href="/stampa">Sei stampa o chef? Accreditati</Link>
               </div>
             </div>

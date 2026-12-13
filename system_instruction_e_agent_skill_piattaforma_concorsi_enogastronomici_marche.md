@@ -114,6 +114,23 @@ Oltre ai premi tangibili (sconti e pernottamenti), il sistema rilascia asset dig
 - **Misura**: la dashboard marketing affianca ai canali il confronto per campagna
   (inviti, validati, prenotazioni, fatturato attribuito, premi su cap, budget usato).
 
+### 4.2-quater. Lifecycle e comunicazioni transazionali
+
+- **Outbox persistente**: ogni evento rilevante genera una comunicazione email archiviata
+  (`Notification`) con stato `queued`, `sent` o `suppressed`, chiave di idempotenza e
+  destinatario; nulla viene inviato due volte per lo stesso evento.
+- **Eventi**: claim ricevuto dal referrer, claim confermato all'invitato, invito validato,
+  premio di benvenuto, premio in scadenza (7 giorni), premio usato in struttura,
+  prenotazione confermata con QR di presenza, budget campagna oltre l'80%.
+- **Preferenze**: interruttore generale delle email e opt-in per categoria (referral,
+  premi, prenotazioni, campagne). Le comunicazioni bloccate restano consultabili come
+  "non inviate": l'utente vede sempre cosa il sistema avrebbe voluto dirgli.
+- **Monitoraggio utente**: il centro notifiche vive nel profilo (`/profilo#comunicazioni`)
+  con contatori, filtri per categoria, dettaglio e data di consegna, più il comando per
+  svuotare la coda in demo. La redazione vede i contatori email nella dashboard marketing.
+- **Produzione**: il worker demo va sostituito da un job con provider email reale, retry con
+  backoff, webhook di consegna, doppio opt-in e unsubscribe one-click.
+
 ### 4.3 Integrità, Anti-Frode e Tracciamento Grafo
 - Ogni invito genera un `referral_token` firmato crittograficamente.
 - La validazione dell'invito avviene esclusivamente quando l'invitato completa la registrazione verificata (OTP/Email) ed esprime un voto valido o pubblica un contenuto UGC.

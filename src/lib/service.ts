@@ -13,6 +13,10 @@ import type {
   AttributionMethod,
   ExperienceBooking,
   MarketingEvent,
+  Notification,
+  NotificationCategory,
+  NotificationKind,
+  NotificationSettings,
   PaymentMethod,
   Tier,
   TourismExperience,
@@ -323,6 +327,285 @@ export function updateCampaign(
   return { ok: true, campaign };
 }
 
+// ── MF-09: lifecycle e comunicazioni transazionali (outbox email) ────────────
+
+export const NOTIFICATION_KINDS: Record<
+  NotificationKind,
+  { category: NotificationCategory; label: string }
+> = {
+  claim_received: { category: 'referral', label: 'Claim ricevuto' },
+  claim_confirmed: { category: 'referral', label: 'Claim confermato' },
+  referral_validated: { category: 'referral', label: 'Invito validato' },
+  welcome_reward: { category: 'rewards', label: 'Premio di benvenuto' },
+  voucher_expiring: { category: 'rewards', label: 'Premio in scadenza' },
+  voucher_used: { category: 'rewards', label: 'Premio utilizzato' },
+  booking_confirmed: { category: 'bookings', label: 'Prenotazione confermata' },
+  campaign_budget_alert: { category: 'campaigns', label: 'Budget campagna' },
+};
+
+export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
+  referral: 'Referral e inviti',
+  rewards: 'Premi e voucher',
+  bookings: 'Prenotazioni',
+  campaigns: 'Campagne',
+};
+
+export function defaultNotificationSettings(userId: string): NotificationSettings {
+  return {
+    user_id: userId,
+    email_enabled: true,
+    categories: { referral: true, rewards: true, bookings: true, campaigns: true },
+  };
+}
+
+/** Preferenze dell'utente: create al primo accesso, con opt-in su tutte le categorie. */
+export function getNotificationSettings(state: DbState, userId: string): NotificationSettings {
+  const found = state.notificationSettings.find((s) => s.user_id === userId);
+  if (found) return found;
+  const created = defaultNotificationSettings(userId);
+  state.notificationSettings.push(created);
+  return created;
+}
+
+export function updateNotificationSettings(
+  state: DbState,
+  userId: string,
+  patch: { email_enabled?: boolean; categories?: Partial<Record<NotificationCategory, boolean>> },
+): NotificationSettings {
+  const settings = getNotificationSettings(state, userId);
+  if (typeof patch.email_enabled === 'boolean') settings.email_enabled = patch.email_enabled;
+  if (patch.categories) {
+    for (const [key, value] of Object.entries(patch.categories)) {
+      if (key in settings.categories && typeof value === 'boolean') {
+        settings.categories[key as NotificationCategory] = value;
+      }
+    }
+  }
+  persistSoon(state);
+  return settings;
+}
+
+const formatDay = (iso: string | undefined): string => {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleDateString('it-IT', { day: '2-digit', month: 'long', year: 'numeric' });
+  } catch {
+    return iso.slice(0, 10);
+  }
+};
+
+/** Testi delle comunicazioni: italiani, essenziali, senza emoji. */
+export function renderNotification(
+  kind: NotificationKind,
+  meta: Record<string, unknown>,
+): { subject: string; body: string } {
+  const name = String(meta.name ?? 'un utente');
+  const code = String(meta.code ?? '');
+  const reward = String(meta.reward ?? 'premio');
+  switch (kind) {
+    case 'claim_received':
+      return {
+        subject: `Claim da ${name}: conferma l'invito`,
+        body: `${name} si è iscritto e ha indicato il tuo codice invito ${code}. Se è corretto, conferma il claim dal tuo profilo: solo dopo la conferma l'invito può essere validato con un voto o una variante.`,
+      };
+    case 'claim_confirmed':
+      return {
+        subject: 'Invito confermato dal referrer',
+        body: `Il referrer ha confermato il collegamento con il tuo account. Vota una ricetta o pubblica una variante per validare l'invito e sbloccare il premio di benvenuto.`,
+      };
+    case 'referral_validated':
+      return {
+        subject: `Invito validato: ${name}`,
+        body: `${name} ha partecipato al concorso: l'invito è ora validato e conta per i tuoi livelli. Controlla il kit in /kit per invitare altre persone al tavolo.`,
+      };
+    case 'welcome_reward':
+      return {
+        subject: `Premio di benvenuto attivo: -10% per 60 giorni`,
+        body: `Il premio ${reward} è nel tuo portafoglio e scade il ${formatDay(String(meta.expires_at ?? ''))}. Si usa una volta sola su una prenotazione dal catalogo esperienze; il 20% del livello resta prioritario.`,
+      };
+    case 'voucher_expiring':
+      return {
+        subject: `Il tuo premio scade il ${formatDay(String(meta.expires_at ?? ''))}`,
+        body: `Hai ancora ${reward} non utilizzato. Prenota un'esperienza dal catalogo: il premio si applica al checkout e viene consumato in quel momento.`,
+      };
+    case 'voucher_used':
+      return {
+        subject: 'Premio utilizzato',
+        body: `Il premio ${reward} è stato usato su ${String(meta.experience ?? 'una prenotazione')}. Il codice QR del premio non è più valido: ne resta traccia nel tuo portafoglio per audit.`,
+      };
+    case 'booking_confirmed':
+      return {
+        subject: `Prenotazione confermata: ${String(meta.experience ?? 'esperienza')}`,
+        body: `La prenotazione è registrata per ${String(meta.seats ?? 1)} persone. Il QR di presenza è nel tuo account: aprirlo permette di confermare la presenza e, se hai scelto il pagamento in loco, di saldare l'importo dovuto.`,
+      };
+    case 'campaign_budget_alert':
+      return {
+        subject: `Campagna ${String(meta.campaign ?? '')}: budget quasi esaurito`,
+        body: `La campagna ${String(meta.campaign ?? '')} ha impegnato l'${String(meta.percent ?? 80)}% del budget di sconti. Valuta di aumentare il budget o di mettere in pausa la campagna dalla dashboard della struttura.`,
+      };
+    default:
+      return { subject: 'Comunicazione Marche in Tavola', body: 'Aggiornamento dal concorso.' };
+  }
+}
+
+export interface QueueNotificationInput {
+  userId: string;
+  kind: NotificationKind;
+  /** Chiave di idempotenza, una per evento (es. `claim_received:edge_123`). */
+  dedupeKey: string;
+  meta?: Record<string, unknown>;
+  scheduledAt?: string;
+}
+
+/**
+ * Accoda una comunicazione. Se l'utente ha disattivato la categoria (o tutte le
+ * email) la comunicazione resta a registro come `suppressed`, senza invio.
+ */
+export function queueNotification(state: DbState, input: QueueNotificationInput): Notification | null {
+  const user = state.users.find((u) => u.id === input.userId);
+  if (!user) return null;
+  if (state.notifications.some((n) => n.user_id === user.id && n.dedupe_key === input.dedupeKey)) {
+    return null;
+  }
+  const definition = NOTIFICATION_KINDS[input.kind];
+  const settings = getNotificationSettings(state, user.id);
+  const meta = input.meta ?? {};
+  const { subject, body } = renderNotification(input.kind, meta);
+  const now = new Date().toISOString();
+  const allowed = settings.email_enabled && settings.categories[definition.category];
+  const notification: Notification = {
+    id: newId('ntf'),
+    user_id: user.id,
+    kind: input.kind,
+    category: definition.category,
+    subject,
+    body,
+    email: user.email,
+    status: allowed ? 'queued' : 'suppressed',
+    created_at: now,
+    scheduled_at: input.scheduledAt ?? now,
+    sent_at: null,
+    read_at: null,
+    dedupe_key: input.dedupeKey,
+    meta,
+  };
+  state.notifications.push(notification);
+  logEvent(state, allowed ? 'email_queued' : 'email_suppressed', {
+    userId: user.id,
+    code: typeof meta.code === 'string' ? meta.code : null,
+    meta: { notification_id: notification.id, kind: input.kind, category: definition.category },
+  });
+  persistSoon(state);
+  return notification;
+}
+
+export interface DispatchResult {
+  sent: number;
+  pending: number;
+  suppressed: number;
+}
+
+/**
+ * Worker di invio (in demo: outbox persistente, nessun SMTP reale).
+ * In produzione: coda + provider email, con retry e webhook di consegna.
+ */
+export function dispatchNotifications(state: DbState, opts: { limit?: number; userId?: string | null } = {}): DispatchResult {
+  const limit = opts.limit ?? 50;
+  const now = new Date().toISOString();
+  const ready = state.notifications
+    .filter((n) => n.status === 'queued' && n.scheduled_at <= now)
+    .filter((n) => !opts.userId || n.user_id === opts.userId)
+    .sort((a, b) => (a.created_at < b.created_at ? -1 : 1))
+    .slice(0, limit);
+  for (const n of ready) {
+    n.status = 'sent';
+    n.sent_at = now;
+    logEvent(state, 'email_sent', {
+      userId: n.user_id,
+      meta: { notification_id: n.id, kind: n.kind, provider: 'outbox-demo' },
+    });
+  }
+  if (ready.length) persistSoon(state);
+  return {
+    sent: ready.length,
+    pending: state.notifications.filter((n) => n.status === 'queued' && (!opts.userId || n.user_id === opts.userId)).length,
+    suppressed: state.notifications.filter((n) => n.status === 'suppressed' && (!opts.userId || n.user_id === opts.userId)).length,
+  };
+}
+
+export interface NotificationView extends Notification {
+  kind_label: string;
+  category_label: string;
+}
+
+export function listNotifications(
+  state: DbState,
+  userId: string,
+  filter: { category?: NotificationCategory | null; limit?: number } = {},
+): NotificationView[] {
+  return state.notifications
+    .filter((n) => n.user_id === userId)
+    .filter((n) => !filter.category || n.category === filter.category)
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+    .slice(0, filter.limit ?? 50)
+    .map((n) => ({
+      ...n,
+      kind_label: NOTIFICATION_KINDS[n.kind].label,
+      category_label: NOTIFICATION_CATEGORY_LABELS[n.category],
+    }));
+}
+
+export function notificationSummary(state: DbState, userId: string) {
+  const mine = state.notifications.filter((n) => n.user_id === userId);
+  return {
+    total: mine.length,
+    queued: mine.filter((n) => n.status === 'queued').length,
+    sent: mine.filter((n) => n.status === 'sent').length,
+    suppressed: mine.filter((n) => n.status === 'suppressed').length,
+    unread: mine.filter((n) => !n.read_at).length,
+    byKind: mine.reduce<Record<string, number>>((acc, n) => {
+      acc[n.kind] = (acc[n.kind] ?? 0) + 1;
+      return acc;
+    }, {}),
+  };
+}
+
+export function markNotificationsRead(state: DbState, userId: string, ids?: string[]): number {
+  const now = new Date().toISOString();
+  let marked = 0;
+  for (const n of state.notifications) {
+    if (n.user_id !== userId || n.read_at) continue;
+    if (ids && !ids.includes(n.id)) continue;
+    n.read_at = now;
+    marked += 1;
+  }
+  if (marked) persistSoon(state);
+  return marked;
+}
+
+/** Promemoria di scadenza premi: una sola comunicazione per voucher, a 7 giorni. */
+export function queueVoucherExpiryReminders(state: DbState): number {
+  const now = Date.now();
+  const horizon = addDays(new Date(), 7);
+  let queued = 0;
+  for (const v of state.vouchers) {
+    if (v.status !== 'issued' || !v.expires_at) continue;
+    if (v.expires_at < new Date(now).toISOString() || v.expires_at > horizon) continue;
+    const created = queueNotification(state, {
+      userId: v.user_id,
+      kind: 'voucher_expiring',
+      dedupeKey: `voucher_expiring:${v.id}`,
+      meta: {
+        voucher_id: v.id,
+        reward: v.reward_type === 'welcome_10_percent' ? 'premio di benvenuto -10%' : v.reward_type === 'discount_20_percent' ? 'sconto 20%' : 'pernottamento gratuito',
+        expires_at: v.expires_at,
+      },
+    });
+    if (created) queued += 1;
+  }
+  return queued;
+}
+
 // ── Eventi di funnel marketing (MF-10) ───────────────────────────────────────
 
 const MAX_MARKETING_EVENTS = 5000;
@@ -522,6 +805,25 @@ export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | 
       campaign_id: voucher.campaign_id,
     },
   });
+  // MF-09: avviso all'invitato e, se la campagna è vicina al limite, al referente.
+  queueNotification(state, {
+    userId: user.id,
+    kind: 'welcome_reward',
+    dedupeKey: `welcome_reward:${voucher.id}`,
+    meta: { voucher_id: voucher.id, expires_at: voucher.expires_at, reward: 'premio di benvenuto -10%' },
+  });
+  if (campaign) {
+    const used = campaignBudgetUsed(state, campaign.id);
+    const percent = campaign.budget_eur > 0 ? Math.round((used / campaign.budget_eur) * 100) : 0;
+    if (percent >= 80) {
+      queueNotification(state, {
+        userId: campaign.referrer_user_id,
+        kind: 'campaign_budget_alert',
+        dedupeKey: `campaign_budget_alert:${campaign.id}`,
+        meta: { campaign: campaign.name, percent, campaign_id: campaign.id, budget_used: used, budget_eur: campaign.budget_eur },
+      });
+    }
+  }
   return voucher;
 }
 
@@ -582,6 +884,12 @@ export function castVote(state: DbState, user: User, recipeId: string, deviceId:
         code: referralCodeOf(state, pending.referrer_id),
         channel: pending.method,
         meta: { edge_id: pending.id, source: 'vote' },
+      });
+      queueNotification(state, {
+        userId: pending.referrer_id,
+        kind: 'referral_validated',
+        dedupeKey: `referral_validated:${pending.id}`,
+        meta: { name: maskName(user.name), edge_id: pending.id, source: 'vote' },
       });
       const referrer = state.users.find((u) => u.id === pending.referrer_id);
       if (referrer) referrer.xp_points += xpForAction('referral_validated');
@@ -839,6 +1147,20 @@ export function claimReferral(
       campaign_code: campaign?.code ?? null,
     },
   });
+  // MF-09: il referrer deve confermare il claim; se è già confermato non serve avvisarlo.
+  if (!opts.autoConfirm) {
+    queueNotification(state, {
+      userId: referrer.id,
+      kind: 'claim_received',
+      dedupeKey: `claim_received:${edge.id}`,
+      meta: {
+        name: maskName(user.name),
+        code: campaign?.code ?? referrer.referral_code,
+        edge_id: edge.id,
+        expires_at: addDays(new Date(user.created_at), CLAIM_WINDOW_DAYS),
+      },
+    });
+  }
   persistSoon(state);
   return { ok: true, edge, referrerName: maskName(referrer.name) };
 }
@@ -969,6 +1291,12 @@ export function confirmReferralClaim(
 
   edge.claim_confirmed_at = new Date().toISOString();
   edge.claim_confirmed_by = referrerId;
+  queueNotification(state, {
+    userId: edge.referred_id,
+    kind: 'claim_confirmed',
+    dedupeKey: `claim_confirmed:${edge.id}`,
+    meta: { edge_id: edge.id, referrer: maskName(state.users.find((u) => u.id === referrerId)?.name ?? '') },
+  });
   // Se l'invitato ha già votato o pubblicato UGC, il claim si valida subito.
   const voted = state.votes.find((v) => v.user_id === edge.referred_id);
   const ugc = state.ugcVariations.find((g) => g.author_user_id === edge.referred_id);
@@ -982,6 +1310,12 @@ export function confirmReferralClaim(
   }
   if (validated) {
     const invited = state.users.find((u) => u.id === edge.referred_id);
+    queueNotification(state, {
+      userId: edge.referrer_id,
+      kind: 'referral_validated',
+      dedupeKey: `referral_validated:${edge.id}`,
+      meta: { name: maskName(invited?.name ?? ''), edge_id: edge.id, source: 'claim' },
+    });
     if (invited) grantWelcomeReward(state, invited);
   }
   logEvent(state, 'claim_confirmed', {
@@ -1062,7 +1396,15 @@ export function createUgc(
   if (pending) {
     const before = pending.status;
     markReferralValidated(pending, 'ugc', variation.created_at);
-    if (before !== 'validated' && pending.status === 'validated') grantWelcomeReward(state, author);
+    if (before !== 'validated' && pending.status === 'validated') {
+      queueNotification(state, {
+        userId: pending.referrer_id,
+        kind: 'referral_validated',
+        dedupeKey: `referral_validated:${pending.id}`,
+        meta: { name: maskName(author.name), edge_id: pending.id, source: 'ugc' },
+      });
+      grantWelcomeReward(state, author);
+    }
     const referrer = state.users.find((u) => u.id === pending.referrer_id);
     if (referrer) refreshTier(state, referrer);
   }
@@ -1450,6 +1792,16 @@ export function marketingMetrics(state: DbState) {
     campaignTotals,
     series,
     events: { total: state.marketingEvents.length, byType, recent },
+    email: {
+      total: state.notifications.length,
+      queued: state.notifications.filter((n) => n.status === 'queued').length,
+      sent: state.notifications.filter((n) => n.status === 'sent').length,
+      suppressed: state.notifications.filter((n) => n.status === 'suppressed').length,
+      byKind: state.notifications.reduce<Record<string, number>>((acc, n) => {
+        acc[n.kind] = (acc[n.kind] ?? 0) + 1;
+        return acc;
+      }, {}),
+    },
     funnel: {
       invites: totalInvites,
       validated: totalValidated,
@@ -2024,6 +2376,18 @@ export function bookExperience(
     userId: user.id,
     channel: attribution?.method ?? null,
     meta: { booking_id: booking.id, amount: benefit.amount, attributed: Boolean(attribution) },
+  });
+  queueNotification(state, {
+    userId: user.id,
+    kind: 'booking_confirmed',
+    dedupeKey: `booking_confirmed:${booking.id}`,
+    meta: {
+      booking_id: booking.id,
+      experience: exp.title,
+      seats,
+      amount: benefit.amount,
+      accredited: true,
+    },
   });
 
   // Sempre: la prenotazione emette il QR di presenza.
