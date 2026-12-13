@@ -43,6 +43,21 @@ interface Challenge {
   winnerAuthor: { name: string } | null;
 }
 
+interface RosterRow {
+  id: string;
+  status: 'issued' | 'confirmed' | 'checked_in';
+  type: 'showcooking' | 'popular_jury' | 'vip_guest';
+  holder: { id: string; name: string; role: string; tier: string | null } | null;
+}
+
+interface VenueEvent {
+  id: string;
+  title: string;
+  booked: number;
+  capacity: number;
+  roster: RosterRow[];
+}
+
 interface Analytics {
   recipes: number;
   votes: number;
@@ -67,6 +82,7 @@ export default function DashboardPage() {
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [events, setEvents] = useState<VenueEvent[]>([]);
 
   // Form sfida di variazione
   const [chRecipe, setChRecipe] = useState('');
@@ -116,6 +132,9 @@ export default function DashboardPage() {
     api<{ challenges: Challenge[] }>(`/api/challenges?venue_id=${vid}`)
       .then((d) => setChallenges(d.challenges))
       .catch(() => setChallenges([]));
+    api<{ events: VenueEvent[] }>(`/api/venues/${vid}/accreditations`)
+      .then((d) => setEvents(d.events))
+      .catch(() => setEvents([]));
     setRecipes(mine);
     setUgc(u.variations.filter((x) => mine.some((m) => m.id === x.base_recipe_id)));
     setAnalytics(a.analytics);
@@ -187,6 +206,17 @@ export default function DashboardPage() {
     try {
       await api(`/api/ugc/${id}/adopt`, { method: 'POST', body: JSON.stringify({ venue_id: venueId }) });
       setMsg('Variante adottata come fuori-menu.');
+      load(venueId);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const checkIn = async (id: string) => {
+    setError('');
+    try {
+      await api(`/api/accreditations/${id}/checkin`, { method: 'POST', body: JSON.stringify({}) });
+      setMsg('Check-in registrato: accredito utilizzato all’ingresso.');
       load(venueId);
     } catch (e) {
       setError((e as Error).message);
@@ -510,6 +540,54 @@ export default function DashboardPage() {
                     </div>
                   ))
                 )}
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-head"><h3>Accrediti evento (showcooking e giurie)</h3></div>
+              <div className="panel-body">
+                {events.length === 0 ? (
+                  <div className="empty">Nessun evento dal vivo (categoria 5) per questa struttura</div>
+                ) : (
+                  events.map((ev) => (
+                    <div key={ev.id} style={{ marginBottom: 16 }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                        <b>{ev.title}</b>
+                        <span className="t-meta">
+                          {ev.booked}/{ev.capacity} posti · {ev.roster.length} accrediti
+                        </span>
+                      </div>
+                      {ev.roster.length === 0 ? (
+                        <div className="t-meta">Nessun accredito emesso: arrivano dalle prenotazioni idonee</div>
+                      ) : (
+                        ev.roster.map((r) => (
+                          <div className="challenge-row" key={r.id}>
+                            <div style={{ flex: 1, minWidth: 170 }}>
+                              <b>{r.holder?.name ?? 'Utente'}</b>
+                              <div className="t-meta">
+                                {r.type === 'showcooking' ? 'Showcooking' : r.type === 'vip_guest' ? 'Ospite VIP' : 'Giuria popolare'}
+                                {' · '}
+                                {r.holder?.tier ?? r.holder?.role.replace('_', ' ')}
+                              </div>
+                            </div>
+                            <span className={`status-pill ${r.status === 'issued' ? 'pending' : 'ok'}`}>
+                              {r.status === 'issued' ? 'da confermare' : r.status === 'confirmed' ? 'confermato' : 'check-in'}
+                            </span>
+                            {r.status === 'confirmed' ? (
+                              <button className="btn small primary" onClick={() => checkIn(r.id)}>
+                                Registra check-in
+                              </button>
+                            ) : null}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ))
+                )}
+                <p style={{ fontSize: 12, fontWeight: 700 }}>
+                  L’accredito nasce solo da una prenotazione idonea; il QR community apre la conferma
+                  di presenza e il check-in si registra qui all’ingresso.
+                </p>
               </div>
             </div>
 

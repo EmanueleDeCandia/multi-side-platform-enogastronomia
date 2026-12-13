@@ -127,6 +127,34 @@ export interface VariationChallenge {
   created_at: string;
 }
 
+/** Prenotazione di un'esperienza: è il presupposto dell'accredito evento. */
+export interface ExperienceBooking {
+  id: string;
+  user_id: string;
+  experience_id: string;
+  seats: number;
+  status: 'booked' | 'cancelled';
+  created_at: string;
+}
+
+export type AccreditationType = 'showcooking' | 'popular_jury' | 'vip_guest';
+
+/**
+ * Accredito evento (showcooking, giuria popolare, ospite VIP): nasce dalla
+ * prenotazione e il QR community apre il link di conferma della presenza.
+ */
+export interface EventAccreditation {
+  id: string;
+  user_id: string;
+  experience_id: string;
+  booking_id: string;
+  type: AccreditationType;
+  status: 'issued' | 'confirmed' | 'checked_in';
+  qr_token: string;
+  created_at: string;
+  confirmed_at: string | null;
+}
+
 export type BadgeType = 'badge' | 'impact_distinction' | 'verifiable_certificate';
 
 export interface Badge {
@@ -260,6 +288,8 @@ export interface DbState {
   vipInvitations: VipInvitation[];
   evaluations: TechnicalEvaluation[];
   experiences: TourismExperience[];
+  experienceBookings: ExperienceBooking[];
+  accreditations: EventAccreditation[];
   pressBookings: PressBooking[];
   surveys: SurveyResponse[];
   flags: FeatureFlag[];

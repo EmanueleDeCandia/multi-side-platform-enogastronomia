@@ -19,6 +19,16 @@ interface MyVariation {
   base: { id: string; title: string } | null;
 }
 
+interface Accreditation {
+  id: string;
+  type: 'showcooking' | 'popular_jury' | 'vip_guest';
+  status: 'issued' | 'confirmed' | 'checked_in';
+  qr_token: string;
+  created_at: string;
+  confirmed_at: string | null;
+  experience: { id: string; title: string; category: number } | null;
+}
+
 interface ProfileData {
   user: { id: string; name: string; email: string; role: string; status_tier: Tier | null; xp_points: number; referral_code: string };
   upline: { referrer: { name: string; role: string; status_tier: Tier | null } | null; edge: { status: string; created_at: string; validated_at: string | null } } | null;
@@ -32,6 +42,7 @@ interface ProfileData {
 export default function ProfilePage() {
   const [data, setData] = useState<ProfileData | null>(null);
   const [variations, setVariations] = useState<MyVariation[]>([]);
+  const [accreditations, setAccreditations] = useState<Accreditation[]>([]);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -40,6 +51,9 @@ export default function ProfilePage() {
       .catch((e: Error) => setError(e.message));
     api<{ variations: MyVariation[] }>('/api/ugc')
       .then((d) => setVariations(d.variations))
+      .catch(() => {});
+    api<{ accreditations: Accreditation[] }>('/api/accreditations')
+      .then((d) => setAccreditations(d.accreditations))
       .catch(() => {});
   }, []);
 
@@ -132,6 +146,37 @@ export default function ProfilePage() {
                   Con 2 varianti pubbliche diventi <b>Community Chef</b>: il tuo ricettario è
                   pubblico e i ristoratori possono adottare le tue creazioni come fuori-menu.
                 </p>
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-head"><h3>Accrediti evento</h3></div>
+              <div className="panel-body">
+                {accreditations.length === 0 ? (
+                  <div className="empty">
+                    Nessun accredito: prenota un evento dal vivo; se sei Community Chef, Carismatico o
+                    giurato popolare l’accredito viene emesso con la prenotazione
+                  </div>
+                ) : (
+                  accreditations.map((a) => (
+                    <div className="cert-row" key={a.id}>
+                      <div style={{ flex: 1, minWidth: 180 }}>
+                        <b>{a.experience?.title ?? 'Evento'}</b>
+                        <div className="t-meta">
+                          {a.type === 'showcooking'
+                            ? 'Showcooking'
+                            : a.type === 'vip_guest'
+                              ? 'Ospite VIP'
+                              : 'Giuria popolare'}{' '}
+                          · {a.status === 'issued' ? 'da confermare' : a.status === 'confirmed' ? 'presenza confermata' : 'check-in effettuato'}
+                        </div>
+                      </div>
+                      <Link className="btn small" href={`/accredito/${encodeURIComponent(a.qr_token)}`}>
+                        {a.status === 'issued' ? 'Conferma presenza' : 'Apri QR'}
+                      </Link>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 

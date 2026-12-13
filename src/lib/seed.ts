@@ -8,7 +8,7 @@ import { signToken, newId } from './domain';
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -414,6 +414,33 @@ export function buildSeed(): DbState {
     { id: 'exp_5', venue_id: 'v_offida', title: 'Sagra del Chichì e Showcooking Piceno', category: 5, linked_recipe_ids: ['r_chichi', 'r_frustingo'], price_eur: 25, description: 'Evento dal vivo con accredito VIP per Carismatici del Gusto e Community Chef.', capacity: 200, booked: 87 },
   ];
 
+  // Prenotazioni evento + accrediti: tutto parte dalla prenotazione.
+  const experienceBookings: DbState['experienceBookings'] = [
+    {
+      id: 'bk_1', user_id: 'u_chef', experience_id: 'exp_5', seats: 2,
+      status: 'booked', created_at: '2025-10-27T09:00:00.000Z',
+    },
+    {
+      id: 'bk_2', user_id: 'u_carismatico', experience_id: 'exp_5', seats: 2,
+      status: 'booked', created_at: '2025-10-27T09:05:00.000Z',
+    },
+  ];
+
+  const accreditations: DbState['accreditations'] = [
+    {
+      id: 'acc_1', user_id: 'u_chef', experience_id: 'exp_5', booking_id: 'bk_1',
+      type: 'showcooking', status: 'issued',
+      qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_1' }),
+      created_at: '2025-10-27T09:00:00.000Z', confirmed_at: null,
+    },
+    {
+      id: 'acc_2', user_id: 'u_carismatico', experience_id: 'exp_5', booking_id: 'bk_2',
+      type: 'vip_guest', status: 'confirmed',
+      qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_2' }),
+      created_at: '2025-10-27T09:05:00.000Z', confirmed_at: '2025-10-28T18:20:00.000Z',
+    },
+  ];
+
   const timelineIngredients: TimelineIngredient[] = [
     { id: 'ti_1', name: 'Verdicchio dei Castelli di Jesi', producer: 'Cantina Jesi', certification: 'DOCG', province: 'AN', periodStart: 1987, periodEnd: 2025, rarity: 1, note: 'Bianco principe delle Marche, DOCG dal 2010.' },
     { id: 'ti_2', name: 'Tartufo nero pregiato', producer: 'Tartufaie di Acqualagna', certification: 'Locale', province: 'PU', periodStart: 1987, periodEnd: 2025, rarity: 3, note: 'Presidio stagionale dell\u2019Appennino umbro-marchigiano.' },
@@ -486,6 +513,8 @@ export function buildSeed(): DbState {
     ],
     evaluations,
     experiences,
+    experienceBookings,
+    accreditations,
     pressBookings: [],
     surveys: [],
     flags: [

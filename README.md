@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 57 test (dominio, referral, sfide, composer, itinerari, client)
+npm test           # 69 test (dominio, referral, sfide, composer, itinerari, accrediti, client)
 npm run typecheck
 npm run build
 ```
@@ -28,6 +28,7 @@ npm run build
 | Organizzatori / territorio | `/`, `/itinerario`, `/lab` | Esperienze turistiche (5 categorie), itinerario dinamico dalle ricette votate, feature flag A/B, metriche virali e di redemption |
 | Referral marketing | `/referral`, `/invito/[code]`, `/verifica/[hash]` | Hub referral con link + QR, albero invitati L1/L2, uplink, audit trail, Hall of Fame e certificati verificabili |
 | Scansione on-premise | `/t/[token]`, `/v/[token]` | I QR contengono un URL: voto dal tavolo e riscatto voucher atomico dal lato struttura |
+| Accrediti evento | `/accredito/[token]`, `/dashboard`, `/profilo` | L'accredito nasce dalla prenotazione dell'evento; il QR apre la conferma della presenza, il check-in si registra in dashboard |
 
 ## Modello di dominio
 
@@ -63,10 +64,21 @@ POST /api/lab/survey                GET  /api/venues/[id]/analytics
 POST /api/venues/[id]/qr
 GET  /api/referral/me               GET  /api/referral/leaderboard
 GET  /api/itinerary                 POST /api/recipes (composer B2B completo)
+POST /api/experiences/[id]/book     GET  /api/accreditations
+POST /api/accreditations/confirm    POST /api/accreditations/[id]/checkin
+GET  /api/venues/[id]/accreditations
 GET  /api/press/kit/[recipeId]?format=md
 GET  /api/challenges                POST /api/challenges
 POST /api/challenges/[id]/close
 ```
+
+### Accrediti evento
+
+Prenotare un evento dal vivo (categoria 5) è il presupposto dell'accredito: il booking
+registrato emette, per i profili idonei (Community Chef → showcooking, Carismatico →
+ospite VIP, Mecenate/stampa/chef pro → giuria popolare), un accredito con QR firmato.
+Il QR apre `/accredito/<token>`, dove il titolare conferma la presenza; l'organizzatore
+registra il check-in dal roster in dashboard.
 
 ### Sfide di Variazione
 

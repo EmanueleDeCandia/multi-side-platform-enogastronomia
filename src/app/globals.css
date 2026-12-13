@@ -425,3 +425,6 @@ input, select, textarea { font-family: inherit; }
 @media (max-width: 900px) {
   .stop-body { grid-template-columns: 1fr; }
 }
+
+/* ── Accredito evento ───────────────────────────────────────────────────── */
+.accreditation-card { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; border: 2px solid var(--ink); background: var(--cyan); padding: 12px; }

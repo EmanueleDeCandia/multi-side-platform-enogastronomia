@@ -6,7 +6,11 @@ import type {
   Recipe,
   ReferralEdge,
   RewardVoucher,
+  AccreditationType,
+  EventAccreditation,
+  ExperienceBooking,
   Tier,
+  TourismExperience,
   User,
   VariationChallenge,
 } from './types';
@@ -30,6 +34,7 @@ import {
   TIER_BADGE_CODES,
   TIER_LABELS,
   tierProgress,
+  verifyToken,
   vouchersForTier,
   weightedTechnicalScore,
   xpForAction,
@@ -968,4 +973,185 @@ export function pressKitMarkdown(state: DbState, recipeId: string): string | nul
     'Marche in Tavola — Concorso Enogastronomico Regionale · dossier generato automaticamente dalla piattaforma.',
   ];
   return lines.join('\n');
+}
+
+// ── Accrediti evento: showcooking, giuria popolare, ospiti VIP (§5.2, §7) ───
+
+export const ACCREDITATION_LABELS: Record<AccreditationType, string> = {
+  showcooking: 'Showcooking con gli chef in gara',
+  popular_jury: 'Giuria popolare qualificata',
+  vip_guest: 'Ospite VIP / accredito evento',
+};
+
+/**
+ * Chi ha diritto all'accredito in base a ruolo e status raggiunto:
+ *  - Community Chef → showcooking
+ *  - Carismatico del Gusto → ospite VIP
+ *  - Mecenate del Territorio, opinion leader, chef pro, critico → giuria popolare
+ */
+export function accreditationTypeFor(user: User): AccreditationType | null {
+  if (user.role === 'community_chef') return 'showcooking';
+  if (user.role === 'opinion_leader' || user.role === 'pro_chef' || user.role === 'press_critic') {
+    return 'popular_jury';
+  }
+  if (user.status_tier === 'charismatic_taste') return 'vip_guest';
+  if (user.status_tier === 'territory_patron') return 'popular_jury';
+  return null;
+}
+
+export interface BookingResult {
+  ok: boolean;
+  reason?: string;
+  booking?: ExperienceBooking;
+  accreditation?: EventAccreditation | null;
+  eligibility?: AccreditationType | null;
+}
+
+/**
+ * Tutto nasce dalla prenotazione: il booking viene registrato e, se l'utente è
+ * idoneo e l'esperienza è un evento dal vivo (categoria 5), emette l'accredito
+ * con QR community che apre il link di conferma della presenza.
+ */
+export function bookExperience(state: DbState, user: User, experienceId: string, seats = 1): BookingResult {
+  const exp = state.experiences.find((e) => e.id === experienceId);
+  if (!exp) return { ok: false, reason: 'esperienza non trovata' };
+  if (exp.booked + seats > exp.capacity) return { ok: false, reason: 'posti esauriti' };
+  const existing = state.experienceBookings.find(
+    (b) => b.user_id === user.id && b.experience_id === experienceId && b.status === 'booked',
+  );
+  if (existing) return { ok: false, reason: 'prenotazione già attiva per questa esperienza' };
+
+  const booking: ExperienceBooking = {
+    id: newId('bk'),
+    user_id: user.id,
+    experience_id: experienceId,
+    seats,
+    status: 'booked',
+    created_at: new Date().toISOString(),
+  };
+  state.experienceBookings.push(booking);
+  exp.booked += seats;
+  user.xp_points += xpForAction('booking');
+
+  // L'accredito è un diritto che si materializza solo con la prenotazione.
+  const eligibility = accreditationTypeFor(user);
+  let accreditation: EventAccreditation | null = null;
+  if (eligibility && exp.category === 5) {
+    const id = newId('acc');
+    accreditation = {
+      id,
+      user_id: user.id,
+      experience_id: exp.id,
+      booking_id: booking.id,
+      type: eligibility,
+      status: 'issued',
+      qr_token: signToken({ kind: 'event_accreditation', accreditation_id: id }),
+      created_at: new Date().toISOString(),
+      confirmed_at: null,
+    };
+    state.accreditations.push(accreditation);
+  }
+
+  persistSoon(state);
+  return { ok: true, booking, accreditation, eligibility };
+}
+
+export interface AccreditationView {
+  id: string;
+  user_id: string;
+  experience_id: string;
+  type: AccreditationType;
+  status: 'issued' | 'confirmed' | 'checked_in';
+  qr_token: string;
+  created_at: string;
+  confirmed_at: string | null;
+  experience: TourismExperience | null;
+  holder: { id: string; name: string; role: User['role'] } | null;
+}
+
+export function listAccreditations(state: DbState, userId: string): AccreditationView[] {
+  return state.accreditations
+    .filter((a) => a.user_id === userId)
+    .map((a) => ({
+      ...a,
+      experience: state.experiences.find((e) => e.id === a.experience_id) ?? null,
+      holder: (() => {
+        const u = state.users.find((x) => x.id === a.user_id);
+        return u ? { id: u.id, name: u.name, role: u.role } : null;
+      })(),
+    }))
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+}
+
+export function findAccreditationByToken(state: DbState, token: string): AccreditationView | null {
+  const payload = verifyToken<{ kind: string; accreditation_id: string } & Record<string, unknown>>(token);
+  if (!payload || payload.kind !== 'event_accreditation') return null;
+  const acc = state.accreditations.find((a) => a.id === payload.accreditation_id);
+  if (!acc) return null;
+  const exp = state.experiences.find((e) => e.id === acc.experience_id) ?? null;
+  const holder = state.users.find((u) => u.id === acc.user_id) ?? null;
+  return {
+    ...acc,
+    experience: exp,
+    holder: holder ? { id: holder.id, name: holder.name, role: holder.role } : null,
+  };
+}
+
+/**
+ * Il QR community apre questo link: qui l'accreditato conferma la presenza.
+ * La conferma è idempotente e legata al titolare dell'accredito.
+ */
+export function confirmAccreditation(state: DbState, token: string, userId: string) {
+  const view = findAccreditationByToken(state, token);
+  if (!view) return { ok: false as const, reason: 'accredito non valido o QR manomesso' };
+  if (view.user_id !== userId) {
+    return { ok: false as const, reason: 'questo accredito appartiene a un altro utente' };
+  }
+  const acc = state.accreditations.find((a) => a.id === view.id)!;
+  if (acc.status === 'checked_in') {
+    return { ok: true as const, accreditation: view, already: true as const };
+  }
+  if (acc.status === 'confirmed') {
+    return { ok: true as const, accreditation: view, already: true as const };
+  }
+  acc.status = 'confirmed';
+  acc.confirmed_at = new Date().toISOString();
+  const user = state.users.find((u) => u.id === userId);
+  if (user) user.xp_points += xpForAction('evaluation');
+  persistSoon(state);
+  return { ok: true as const, accreditation: findAccreditationByToken(state, token)!, already: false as const };
+}
+
+/** Check-in allo stand da parte dell'organizzatore (accredito già confermato). */
+export function checkInAccreditation(state: DbState, accreditationId: string, actorId: string) {
+  const acc = state.accreditations.find((a) => a.id === accreditationId);
+  if (!acc) return { ok: false as const, reason: 'accredito non trovato' };
+  const actor = state.users.find((u) => u.id === actorId);
+  const exp = state.experiences.find((e) => e.id === acc.experience_id);
+  const venue = exp ? state.venues.find((v) => v.id === exp.venue_id) : null;
+  if (!actor || (actor.role !== 'admin' && venue?.owner_user_id !== actor.id)) {
+    return { ok: false as const, reason: 'check-in riservato alla struttura organizzatrice' };
+  }
+  if (acc.status === 'issued') {
+    return { ok: false as const, reason: 'presenza non confermata dall’accreditato' };
+  }
+  acc.status = 'checked_in';
+  persistSoon(state);
+  return { ok: true as const, accreditation: acc };
+}
+
+export function eventRoster(state: DbState, experienceId: string) {
+  return state.accreditations
+    .filter((a) => a.experience_id === experienceId)
+    .map((a) => {
+      const u = state.users.find((x) => x.id === a.user_id);
+      return {
+        id: a.id,
+        status: a.status,
+        type: a.type,
+        createdAt: a.created_at,
+        confirmedAt: a.confirmed_at,
+        holder: u ? { id: u.id, name: u.name, role: u.role, tier: u.status_tier } : null,
+      };
+    });
 }

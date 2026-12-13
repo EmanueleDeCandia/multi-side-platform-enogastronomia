@@ -1,17 +1,21 @@
-import { db, persistSoon } from '@/lib/store';
+import { db } from '@/lib/store';
 import { authUser, json } from '@/lib/api';
-import { xpForAction } from '@/lib/domain';
+import { bookExperience } from '@/lib/service';
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const user = authUser(req);
   if (!user) return json({ ok: false, error: 'registrazione richiesta per prenotare' }, 401);
+  const body = await req.json().catch(() => ({}));
   const state = db();
-  const exp = state.experiences.find((e) => e.id === id);
-  if (!exp) return json({ ok: false, error: 'esperienza non trovata' }, 404);
-  if (exp.booked >= exp.capacity) return json({ ok: false, error: 'posti esauriti' }, 409);
-  exp.booked += 1;
-  user.xp_points += xpForAction('booking');
-  persistSoon(state);
-  return json({ ok: true, experience: exp, user });
+  const result = bookExperience(state, user, id, Number(body?.seats) > 0 ? Number(body.seats) : 1);
+  if (!result.ok) return json(result, 409);
+  return json({
+    ok: true,
+    booking: result.booking,
+    // Se idoneo, l'accredito nasce dalla prenotazione e porta il QR community
+    accreditation: result.accreditation ?? null,
+    eligibility: result.eligibility ?? null,
+    user,
+  });
 }

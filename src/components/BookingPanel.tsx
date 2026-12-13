@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { api } from '@/lib/client';
 
 const PROVENANCE = ['Residente nelle Marche', 'Turista in visita', 'Turista in programma'];
@@ -13,13 +14,22 @@ export default function BookingPanel({ experienceId, title }: { experienceId: st
   const [provenance, setProvenance] = useState('');
   const [spend, setSpend] = useState('');
   const [surveySent, setSurveySent] = useState(false);
+  const [accreditation, setAccreditation] = useState<{ id: string; qr_token: string; type: string } | null>(null);
 
   const book = async () => {
     setBusy(true);
     setError('');
     try {
-      await api(`/api/experiences/${experienceId}/book`, { method: 'POST', body: JSON.stringify({}) });
-      setMsg(`Prenotazione registrata per: ${title}.`);
+      const d = await api<{
+        accreditation: { id: string; qr_token: string; type: string } | null;
+        eligibility: string | null;
+      }>(`/api/experiences/${experienceId}/book`, { method: 'POST', body: JSON.stringify({}) });
+      setAccreditation(d.accreditation);
+      setMsg(
+        d.accreditation
+          ? `Prenotazione registrata per: ${title}. Accredito evento emesso.`
+          : `Prenotazione registrata per: ${title}.`,
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -33,6 +43,24 @@ export default function BookingPanel({ experienceId, title }: { experienceId: st
         {busy ? 'Prenotazione…' : 'Prenota esperienza'}
       </button>
       {msg ? <div className="notice ok" style={{ marginTop: 10 }}>{msg}</div> : null}
+      {accreditation ? (
+        <div className="accreditation-card" style={{ marginTop: 10 }}>
+          <div>
+            <span className="challenge-tag">Accredito evento</span>
+            <div style={{ fontWeight: 900, marginTop: 6 }}>
+              {accreditation.type === 'showcooking'
+                ? 'Showcooking con gli chef'
+                : accreditation.type === 'vip_guest'
+                  ? 'Ospite VIP'
+                  : 'Giuria popolare qualificata'}
+            </div>
+            <div className="t-meta">Il QR apre il link di conferma della presenza</div>
+          </div>
+          <Link className="btn small primary" href={`/accredito/${encodeURIComponent(accreditation.qr_token)}`}>
+            Apri e conferma
+          </Link>
+        </div>
+      ) : null}
       {error ? <div className="notice err" style={{ marginTop: 10 }}>{error}</div> : null}
 
       {msg ? (

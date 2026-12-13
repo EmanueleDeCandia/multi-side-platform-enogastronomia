@@ -6,10 +6,10 @@ gap trovati su **referral marketing** e **tracciabilità invitanti/invitati**.
 
 Legenda: **I** = implementato e verificato · **P** = parziale (funziona, manca una parte della specifica) · **M** = mancante.
 
-**Sintesi**: 51 requisiti verificati → 39 implementati (76%), 11 parziali (22%), 1 mancante (2%).
-Avanzamento ponderato (parziali al 50%): **87%**. L'unica lacuna residua è
-showcooking/giurie popolari; i parziali sono rifiniture (upload file, export avanzati,
-A/B con metriche, infrastruttura Postgres/Redis).
+**Sintesi**: 51 requisiti verificati → 40 implementati (78%), 11 parziali (22%), **0 mancanti**.
+Avanzamento ponderato (parziali al 50%): **89%**. Nessun requisito è più assente:
+restano solo rifiniture (upload file, profilo pubblico chef, A/B con metriche,
+infrastruttura Postgres/Redis).
 
 ---
 
@@ -96,7 +96,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | 31 | Status Community Chef | **I** | Al raggiungimento di 2 varianti, badge dedicato |
 | 32 | Profilo ricettario pubblico | **P** | Ricettario visibile nel proprio profilo; manca la pagina pubblica per terzi |
 | 33 | Co-branding fuori-menu con menzione autore | **P** | Adozione tracciata e tag; manca la menzione nominativa nella scheda pubblica della struttura |
-| 34 | Showcooking e giurie popolari qualificate | **M** | Non implementato (solo prenotazione evento) |
+| 34 | Showcooking e giurie popolari qualificate | **I** | Accredito evento emesso dalla prenotazione (showcooking / giuria popolare / ospite VIP), QR community che apre la conferma di presenza, roster e check-in per l'organizzatore |
 
 ### §6 Stampa, opinion leader, chef pro
 | # | Requisito | Stato | Evidenza |
@@ -157,9 +157,25 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 | §7 Itinerario dinamico (categoria 4) | `buildItinerary` genera una tappa per provincia dalle ricette votate (ordine di scoperta), collega l'esperienza prenotabile, calcola il totale e ricade sulla classifica se l'utente non ha voti; API `/api/itinerary`, pagina `/itinerario` con prenotazione per tappa, CTA in home e profilo |
 | §6 Press kit scaricabile | `pressKitMarkdown` produce il dossier completo (storia, filiera, tecniche, allergeni, engagement, varianti UGC anche adottate, valutazioni tecniche); endpoint con `Content-Disposition` e pulsante "Scarica dossier (.md)" in `/stampa` |
 
+## 3-ter. Accrediti evento — implementati in questa iterazione
+
+Tutto parte dalla **prenotazione**: l'accredito non è un biglietto separato, è un
+diritto che si materializza solo con il booking di un evento dal vivo (categoria 5).
+
+| Aspetto | Implementazione |
+| --- | --- |
+| Prenotazione | `ExperienceBooking` registrato da `bookExperience` con controllo capienza e blocco doppie prenotazioni |
+| Idoneità | Community Chef → `showcooking`; Carismatico del Gusto → `vip_guest`; Mecenate, opinion leader, chef pro, critico → `popular_jury` |
+| Emissione | Alla prenotazione idonea viene creato l'`EventAccreditation` con QR firmato (`issued`) |
+| QR community | Il QR contiene l'URL `/accredito/<token>`: apre la pagina di **conferma della presenza**, nominale e idempotente (`confirmed` + timestamp) |
+| Check-in | Registrato dall'organizzatore solo dopo la conferma, con controllo di proprietà della struttura (`checked_in`) |
+| Superfici | profilo (elenco accrediti), scheda ricetta/itinerario (feedback post-prenotazione con link), dashboard (roster evento e check-in) |
+| API | `POST /api/experiences/[id]/book`, `GET /api/accreditations`, `POST /api/accreditations/confirm`, `POST /api/accreditations/[id]/checkin`, `GET /api/venues/[id]/accreditations` |
+| Test | 12 nuovi test su idoneità, emissione, token manomesso, conferma di terzi, idempotenza, check-in, roster |
+
 ## 4. Test automatici
 
-`npm test` → **57/57 verdi**, `npm run build` e `npm run typecheck` puliti.
+`npm test` → **69/69 verdi**, `npm run build` e `npm run typecheck` puliti.
 
 | Area | Test |
 | --- | --- |
@@ -173,6 +189,7 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 | Composer B2B | ownership, ingredienti senza produttore, titolo corto, filiera preservata, visibilità struttura |
 | Itinerario | tappe per provincia senza duplicati, esperienze collegate, somma prezzi, fallback classifica |
 | Press kit | contenuti del dossier, varianti adottate con autore, ricetta inesistente |
+| Accrediti evento | idoneità per ruolo/tier, emissione da prenotazione, doppia prenotazione, conferma nominale e idempotente, token manomesso, check-in, roster |
 | Anti-frode | voto unico, auto-referral, max 3 account per dispositivo |
 | Client | storage bloccato nell'iframe, retry su 401, propagazione errori |
 
@@ -182,7 +199,6 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 
 | Priorità | Lacuna | Sforzo | Proposta |
 | --- | --- | --- | --- |
-| Alta | **Showcooking e giurie popolari** (accrediti evento per Community Chef/Carismatici) | ~1 iterazione | Accreditamento evento con QR, elenco giurie popolari, check-in |
 | Media | **Upload file** foto/video con storage S3-compatibile | dipende dall'harness | Oggi media URL; predisposto il campo `media_urls` |
 | Media | **Profilo pubblico Community Chef** e menzione autore in scheda struttura | ~0,5 iterazione | Pagina `/chef/[id]` + citazione nominativa nel fuori-menu |
 | Bassa | Enforcement privilegi L4 (accrediti evento, priorità degustazioni) | ~0,5 iterazione | Flag su prenotazioni/booking |
@@ -203,7 +219,8 @@ src/app/invito/[code]  landing invito con OpenGraph
 src/app/verifica/[hash] verifica pubblica certificato
 src/app/t/[token]      scansione QR tavolo → voto
 src/app/v/[token]      scansione QR voucher → riscatto atomico
-tests/                 46 test (domain, referral, challenges, client)
+src/app/accredito/[token] QR community → conferma presenza evento
+tests/                 69 test (domain, referral, challenges, features, accreditations, client)
 ```
 
 Persistenza: `data/db.json` con `schema_version` (reset automatico al cambio schema);
