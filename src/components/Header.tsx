@@ -21,7 +21,7 @@ export default function Header() {
       // (iframe in preview) o se l'id salvato non esiste più nel seed.
       const id = await ensureIdentity();
       try {
-        const d = await api<{ users: MiniUser[] }>('/api/auth/users');
+        const d = await api<{ users: MiniUser[] }>('/api/auth/demo-users');
         setUsers(d.users);
         if (id && d.users.some((u) => u.id === id)) setCurrent(id);
         else if (d.users.length) {
@@ -53,6 +53,8 @@ export default function Header() {
           <Link href="/#classifica">Classifica</Link>
           <Link href="/#esperienze">Esperienze</Link>
           <Link href="/referral">Referral</Link>
+          <Link href="/kit">Kit</Link>
+          <Link href="/marketing">Marketing</Link>
           <Link href="/stampa">Stampa &amp; Pro</Link>
           <Link href="/dashboard">Dashboard Strutture</Link>
           <Link href="/lab">Lab</Link>

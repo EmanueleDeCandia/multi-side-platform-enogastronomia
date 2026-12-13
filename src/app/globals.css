@@ -428,3 +428,25 @@ input, select, textarea { font-family: inherit; }
 
 /* ── Accredito evento ───────────────────────────────────────────────────── */
 .accreditation-card { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; border: 2px solid var(--ink); background: var(--cyan); padding: 12px; }
+
+/* ── Kit ambassador (MF-08) ─────────────────────────────────────────────── */
+.kit-page .kit-print-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  border: 3px solid var(--ink); background: var(--yellow); padding: 18px;
+}
+.kit-kicker { font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; }
+.kit-name { font-size: 22px; font-weight: 900; margin-top: 4px; }
+.kit-code { font-size: 40px; font-weight: 900; letter-spacing: 6px; margin: 6px 0; }
+.kit-note { font-size: 12px; font-weight: 700; max-width: 420px; }
+.kit-fullscreen {
+  position: fixed; inset: 0; z-index: 200; background: var(--yellow);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+}
+.print-only-card { display: none; }
+@media print {
+  header, nav, footer, .no-print { display: none !important; }
+  .print-only-card { display: block !important; }
+  .kit-page { padding: 0 !important; }
+  .kit-page .wrap { max-width: none !important; }
+  .kit-print-card { border-width: 2px; }
+}

@@ -93,6 +93,7 @@ export function buildSeed(): DbState {
     claim_confirmed_at: null,
     claim_confirmed_by: null,
     converted_at: null as string | null,
+    attributed_venue_id: null as string | null,
   });
 
   const referralEdges = [

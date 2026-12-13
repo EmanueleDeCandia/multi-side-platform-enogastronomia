@@ -190,6 +190,7 @@ export default function ReferralPage() {
                   <a className="btn small" href={`https://t.me/share/url?url=${encodeURIComponent(absoluteInvite)}&text=${encodeURIComponent('Marche in Tavola')}`} target="_blank" rel="noreferrer">Telegram</a>
                   <a className="btn small" href={`mailto:?subject=${encodeURIComponent('Ti invito a votare le ricette delle Marche')}&body=${encodeURIComponent(shareText)}`}>Email</a>
                   <Link className="btn small" href={data.inviteLink}>Anteprima invito</Link>
+                  <Link className="btn small primary" href="/kit">Apri il kit ambassador</Link>
                 </div>
                 <div style={{ display: 'flex', gap: 18, alignItems: 'center', marginTop: 18, flexWrap: 'wrap' }}>
                   <QrCode value={absoluteLink} size={120} label="QR del tuo invito" />

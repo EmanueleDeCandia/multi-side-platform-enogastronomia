@@ -80,6 +80,24 @@ Oltre ai premi tangibili (sconti e pernottamenti), il sistema rilascia asset dig
 - **Certificati Digitali Verificabili (Shareable Credentials)**:
   - Attestati ufficiali scaricabili e condivisibili (con ID univoco di verifica pubblica) che certificano il contributo dell'utente alla valorizzazione della cultura gastronomica marchigiana e l'impatto generato dalla sua rete di invitati.
 
+### 4.2-bis. Premio di benvenuto e conversione in presenza
+
+- **Premio di benvenuto (-10%)**: chi si iscrive tramite un invito riceve, **una sola volta** e
+  solo quando l'invito si valida (primo voto, prima variante UGC o claim confermato dal
+  referrer), un voucher `welcome_10_percent` valido **60 giorni**. Su una prenotazione si applica
+  **un solo beneficio**: il **20%** del livello ha sempre la precedenza sul 10%.
+- **Attribuzione in presenza**: chi è al tavolo può dichiarare chi lo ha invitato in tre modi —
+  **QR del tavolo** (`/t/[token]`), **codice a 8 caratteri detto al personale**, oppure
+  **attribuzione staff** dalla dashboard della struttura con il **PIN del giorno** (HMAC
+  giornaliero a 6 caratteri, visibile solo a owner/admin). L'attribuzione staff è ammessa fino a
+  **180 giorni** dall'iscrizione e conferma subito il referral; resta valida la regola di **un solo
+  referrer per utente**.
+- **Kit ambassador**: ogni utente ha un kit pronto (`/kit`) con codice, QR personale a schermo
+  intero, messaggi preconfezionati e card stampabile, così l'invito funziona anche senza app.
+- **Misura**: `/marketing` espone KPI per canale (`link`, `manual`, `claim`, `staff`), funnel
+  inviti → validati → convertiti → prenotazioni, serie di 14 giorni ed eventi di funnel **senza
+  dati personali**.
+
 ### 4.3 Integrità, Anti-Frode e Tracciamento Grafo
 - Ogni invito genera un `referral_token` firmato crittograficamente.
 - La validazione dell'invito avviene esclusivamente quando l'invitato completa la registrazione verificata (OTP/Email) ed esprime un voto valido o pubblica un contenuto UGC.

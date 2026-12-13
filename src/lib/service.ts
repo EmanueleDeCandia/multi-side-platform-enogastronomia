@@ -26,6 +26,7 @@ import {
   canVote,
   compositeScore,
   computeReferralStats,
+  dailyPin,
   deviceAccountCount,
   evaluateTier,
   findUpline,
@@ -75,6 +76,8 @@ export function findReferrerByCode(state: DbState, rawCode: string | null | unde
 // ── Eventi di funnel marketing (MF-10) ───────────────────────────────────────
 
 const MAX_MARKETING_EVENTS = 5000;
+/** Attribuzione staff-assisted: finestra più ampia, la struttura verifica di persona. */
+const STAFF_ATTRIBUTION_WINDOW_DAYS = 180;
 
 export function logEvent(
   state: DbState,
@@ -210,6 +213,39 @@ function issueVouchers(state: DbState, user: User, tier: Tier | null): RewardVou
   return issued;
 }
 
+/**
+ * MF-06: premio di benvenuto all'invitato, una sola volta, quando il referral
+ * viene validato (primo voto o prima variante). 10% sulla prima esperienza.
+ */
+export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | null {
+  const hasIncomingValidated = state.referralEdges.some(
+    (e) => e.referred_id === user.id && e.status === 'validated',
+  );
+  if (!hasIncomingValidated) return null;
+  if (state.vouchers.some((v) => v.user_id === user.id && v.reward_type === 'welcome_10_percent')) return null;
+  const now = new Date();
+  const voucher: RewardVoucher = {
+    id: newId('vou'),
+    user_id: user.id,
+    venue_id: null,
+    reward_type: 'welcome_10_percent',
+    qr_token: '',
+    status: 'issued',
+    issued_at: now.toISOString(),
+    redeemed_at: null,
+    expires_at: addDays(now, VOUCHER_TTL_DAYS.welcome_10_percent),
+    used_on_booking_id: null,
+    value_pct: 10,
+  };
+  voucher.qr_token = signToken({ kind: 'voucher', voucher_id: voucher.id });
+  state.vouchers.push(voucher);
+  logEvent(state, 'voucher_issued', {
+    userId: user.id,
+    meta: { voucher_id: voucher.id, reward_type: voucher.reward_type, reason: 'welcome' },
+  });
+  return voucher;
+}
+
 /** Ricalcola tier di un utente, emette badge/voucher mancanti. */
 export function refreshTier(state: DbState, user: User): { tier: Tier | null; newVouchers: RewardVoucher[]; newBadges: Badge[] } {
   const stats = computeReferralStats(user.id, state.referralEdges, usersById(state));
@@ -272,6 +308,8 @@ export function castVote(state: DbState, user: User, recipeId: string, deviceId:
       if (referrer) referrer.xp_points += xpForAction('referral_validated');
     }
   }
+  // MF-06: l'invitato riceve il premio di benvenuto appena validato.
+  if (referralValidated) grantWelcomeReward(state, user);
 
   // Aggiorna tier del votante e (se referral validato) del referrer
   const mine = refreshTier(state, user);
@@ -369,6 +407,7 @@ export function registerWithReferral(
         claim_confirmed_at: null,
         claim_confirmed_by: null,
         converted_at: null,
+        attributed_venue_id: null,
       };
       state.referralEdges.push(edge);
       logEvent(state, 'register_with_code', {
@@ -411,29 +450,51 @@ export function hasIncomingEdge(state: DbState, userId: string): boolean {
   return state.referralEdges.some((e) => e.referred_id === userId);
 }
 
+export interface ClaimOptions {
+  method?: AttributionMethod;
+  venueId?: string | null;
+  actorId?: string | null;
+  /** Attribuzione confermata sul posto dal personale: il claim è già confermato. */
+  autoConfirm?: boolean;
+}
+
 export function claimReferral(
   state: DbState,
   user: User,
   rawCode: string,
+  opts: ClaimOptions = {},
 ): { ok: boolean; reason?: string; edge?: ReferralEdge; referrerName?: string } {
+  const method: AttributionMethod = opts.method ?? 'claim';
   if (hasIncomingEdge(state, user.id)) {
     return { ok: false, reason: 'utente già attribuito a un referrer' };
   }
+  const windowDays = method === 'staff' ? STAFF_ATTRIBUTION_WINDOW_DAYS : CLAIM_WINDOW_DAYS;
   const ageDays = (Date.now() - new Date(user.created_at).getTime()) / (24 * 60 * 60 * 1000);
-  if (ageDays > CLAIM_WINDOW_DAYS) {
-    return { ok: false, reason: `finestra di claim scaduta (${CLAIM_WINDOW_DAYS} giorni dall'iscrizione)` };
+  if (ageDays > windowDays) {
+    return {
+      ok: false,
+      reason:
+        method === 'staff'
+          ? `attribuzione in struttura ammessa entro ${windowDays} giorni dall'iscrizione`
+          : `finestra di claim scaduta (${windowDays} giorni dall'iscrizione)`,
+    };
   }
   const referrer = findReferrerByCode(state, rawCode);
   if (!referrer) return { ok: false, reason: 'codice non riconosciuto' };
   if (!canRefer(referrer.id, user.id).ok) return { ok: false, reason: 'non puoi invitare te stesso' };
-  if (state.users.find((u) => u.id === referrer.id)?.device_id === user.device_id) {
+  // Solo il claim autonomo richiede dispositivi diversi: lo staff verifica di persona.
+  if (method !== 'staff' && state.users.find((u) => u.id === referrer.id)?.device_id === user.device_id) {
     return { ok: false, reason: 'claim non ammesso dallo stesso dispositivo del referrer' };
   }
-  // Un solo claim aperto: se l'utente ne ha già uno in attesa, si rifiuta.
-  if (state.referralEdges.some((e) => e.referred_id === user.id && e.method === 'claim' && !e.claim_confirmed_at)) {
+  if (
+    state.referralEdges.some(
+      (e) => e.referred_id === user.id && e.method === 'claim' && !e.claim_confirmed_at,
+    )
+  ) {
     return { ok: false, reason: 'claim già inviato, in attesa di conferma' };
   }
 
+  const now = new Date().toISOString();
   const edge: ReferralEdge = {
     id: newId('edge'),
     referrer_id: referrer.id,
@@ -443,23 +504,127 @@ export function claimReferral(
     status: 'pending',
     impact_weight: 0,
     token: signToken({ kind: 'referral', referrer_id: referrer.id, referred_id: user.id }),
-    created_at: new Date().toISOString(),
+    created_at: now,
     validated_at: null,
     validation_source: null,
-    method: 'claim',
-    claim_confirmed_at: null,
-    claim_confirmed_by: null,
+    method,
+    claim_confirmed_at: opts.autoConfirm ? now : null,
+    claim_confirmed_by: opts.autoConfirm ? (opts.actorId ?? null) : null,
     converted_at: null,
+    attributed_venue_id: opts.venueId ?? null,
   };
   state.referralEdges.push(edge);
+
+  // Se il claim arriva già confermato, si valida subito quando c'è attività.
+  if (edge.claim_confirmed_at) {
+    const voted = state.votes.find((v) => v.user_id === user.id);
+    const ugc = state.ugcVariations.find((g) => g.author_user_id === user.id);
+    if (voted) markReferralValidated(edge, 'vote', voted.created_at);
+    else if (ugc) markReferralValidated(edge, 'ugc', ugc.created_at);
+    if (edge.status === 'validated') grantWelcomeReward(state, user);
+  }
+
   logEvent(state, 'claim_submitted', {
     userId: user.id,
     code: referrer.referral_code,
-    channel: 'claim',
-    meta: { edge_id: edge.id, referrer_id: referrer.id },
+    channel: method,
+    meta: { edge_id: edge.id, referrer_id: referrer.id, venue_id: opts.venueId ?? null },
   });
   persistSoon(state);
   return { ok: true, edge, referrerName: maskName(referrer.name) };
+}
+
+/** MF-03: claim dal QR del tavolo (l'invitato è già registrato). */
+export function claimOnsiteFromTable(
+  state: DbState,
+  user: User,
+  rawCode: string,
+  tableToken: string | null,
+) {
+  let venueId: string | null = null;
+  if (tableToken) {
+    const payload = verifyToken<{ kind: string; venue_id?: string }>(tableToken);
+    if (!payload || payload.kind !== 'table_qr') {
+      return { ok: false as const, reason: 'QR del tavolo non valido: chiedi al personale' };
+    }
+    venueId = payload.venue_id ?? null;
+  }
+  return claimReferral(state, user, rawCode, { method: 'staff', venueId, autoConfirm: false });
+}
+
+/** MF-03: attribuzione staff-assisted dalla dashboard (PIN giornaliero). */
+export function staffAttribution(
+  state: DbState,
+  actorId: string,
+  venueId: string,
+  referrerCode: string,
+  customerRef: string,
+  pin: string,
+) {
+  const venue = state.venues.find((v) => v.id === venueId);
+  if (!venue) return { ok: false as const, reason: 'struttura non trovata' };
+  const actor = state.users.find((u) => u.id === actorId);
+  if (!actor || (venue.owner_user_id !== actor.id && actor.role !== 'admin')) {
+    return { ok: false as const, reason: 'attribuzione riservata alla struttura' };
+  }
+  if (normalizeReferralCode(pin) !== dailyPin(venueId)) {
+    return { ok: false as const, reason: 'PIN giornaliero non valido' };
+  }
+  const needle = customerRef.trim().toLowerCase();
+  if (!needle) return { ok: false as const, reason: 'email o codice cliente mancante' };
+  const customer = state.users.find(
+    (u) => u.email.toLowerCase() === needle || normalizeReferralCode(u.referral_code) === normalizeReferralCode(customerRef),
+  );
+  if (!customer) return { ok: false as const, reason: 'cliente non trovato: serve un account' };
+  if (customer.id === actorId) return { ok: false as const, reason: 'non puoi attribuire te stesso' };
+  if (hasIncomingEdge(state, customer.id)) {
+    return { ok: false as const, reason: 'cliente già attribuito a un referrer' };
+  }
+  const referrer = findReferrerByCode(state, referrerCode);
+  if (!referrer) return { ok: false as const, reason: 'codice invito non riconosciuto' };
+  if (referrer.id === customer.id) return { ok: false as const, reason: 'il cliente non può essere il proprio referrer' };
+
+  const res = claimReferral(state, customer, referrer.referral_code, {
+    method: 'staff',
+    venueId,
+    actorId,
+    autoConfirm: true,
+  });
+  if (!res.ok) return { ok: false as const, reason: res.reason };
+  logEvent(state, 'claim_confirmed', {
+    userId: customer.id,
+    code: referrer.referral_code,
+    channel: 'staff',
+    meta: { edge_id: res.edge!.id, venue_id: venueId, by: actorId, staff: true },
+  });
+  persistSoon(state);
+  return {
+    ok: true as const,
+    edge: res.edge!,
+    customer: { id: customer.id, name: maskName(customer.name) },
+  };
+}
+
+/** Elenco utenti demo per il selettore identità: mai email o dati di contatto. */
+export function demoUsers(state: DbState) {
+  return state.users.map((u) => ({
+    id: u.id,
+    name: u.name,
+    role: u.role,
+    status_tier: u.status_tier,
+    referral_code: u.referral_code,
+  }));
+}
+
+/** PIN del giorno visibile alla struttura (MF-03). */
+export function venueDailyPin(state: DbState, venueId: string, actorId: string) {
+  const venue = state.venues.find((v) => v.id === venueId);
+  if (!venue) return { ok: false as const, reason: 'struttura non trovata' };
+  const actor = state.users.find((u) => u.id === actorId);
+  if (!actor || (venue.owner_user_id !== actor.id && actor.role !== 'admin')) {
+    return { ok: false as const, reason: 'PIN visibile solo alla struttura' };
+  }
+  return { ok: true as const, pin: dailyPin(venueId), date: new Date().toISOString().slice(0, 10) };
 }
 
 export function listClaims(state: DbState, referrerId: string) {
@@ -505,6 +670,10 @@ export function confirmReferralClaim(
   } else if (ugc) {
     markReferralValidated(edge, 'ugc', ugc.created_at);
     validated = true;
+  }
+  if (validated) {
+    const invited = state.users.find((u) => u.id === edge.referred_id);
+    if (invited) grantWelcomeReward(state, invited);
   }
   logEvent(state, 'claim_confirmed', {
     userId: edge.referred_id,
@@ -582,7 +751,9 @@ export function createUgc(
   // Validazione referral anche via UGC (§4.3)
   const pending = state.referralEdges.find((e) => e.referred_id === author.id && e.status === 'pending');
   if (pending) {
+    const before = pending.status;
     markReferralValidated(pending, 'ugc', variation.created_at);
+    if (before !== 'validated' && pending.status === 'validated') grantWelcomeReward(state, author);
     const referrer = state.users.find((u) => u.id === pending.referrer_id);
     if (referrer) refreshTier(state, referrer);
   }
@@ -672,6 +843,7 @@ export function acceptVipInvite(state: DbState, token: string, userId: string) {
         claim_confirmed_at: null,
         claim_confirmed_by: null,
         converted_at: null,
+        attributed_venue_id: null,
       });
     } else {
       existing.invited_role = invite.target_role;
@@ -930,8 +1102,39 @@ export function marketingMetrics(state: DbState) {
   const totalBookings = rows.reduce((a, r) => a + r.bookings, 0);
   const totalConverted = rows.reduce((a, r) => a + r.convertedInvites, 0);
   const totalRevenue = Math.round(rows.reduce((a, r) => a + r.revenue, 0) * 100) / 100;
+  // MF-10: serie giornaliera (14 giorni) e riepilogo eventi per la dashboard.
+  const days: string[] = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    days.push(new Date(Date.now() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+  }
+  const series = days.map((date) => ({
+    date,
+    invites: state.referralEdges.filter((e) => e.created_at.slice(0, 10) === date).length,
+    validated: state.referralEdges.filter((e) => e.validated_at?.slice(0, 10) === date).length,
+    bookings: state.experienceBookings.filter(
+      (b) => b.status === 'booked' && b.created_at.slice(0, 10) === date,
+    ).length,
+  }));
+
+  const byType: Record<string, number> = {};
+  for (const ev of state.marketingEvents) byType[ev.type] = (byType[ev.type] ?? 0) + 1;
+  const recent = [...state.marketingEvents]
+    .sort((a, b) => (a.at < b.at ? 1 : -1))
+    .slice(0, 15)
+    .map((ev) => ({ type: ev.type, at: ev.at, channel: ev.channel, code: ev.code }));
+
   return {
     channels: rows.sort((a, b) => b.revenue - a.revenue || b.invites - a.invites),
+    series,
+    events: { total: state.marketingEvents.length, byType, recent },
+    funnel: {
+      invites: totalInvites,
+      validated: totalValidated,
+      converted: totalConverted,
+      bookings: totalBookings,
+      rewardIssued: state.vouchers.length,
+      rewardUsed: state.vouchers.filter((v) => v.status === 'redeemed').length,
+    },
     totals: {
       invites: totalInvites,
       validated: totalValidated,
@@ -1357,22 +1560,30 @@ export function resolveBookingBenefit(state: DbState, user: User, exp: TourismEx
     return { base, discount: 0, amount: base, voucher: null as RewardVoucher | null, reason: 'nessun premio' };
   }
   const now = new Date().toISOString();
-  const voucher =
-    state.vouchers.find(
-      (v) =>
-        v.user_id === user.id &&
-        v.reward_type === 'discount_20_percent' &&
-        v.status === 'issued' &&
-        (!v.expires_at || v.expires_at > now) &&
-        (v.venue_id === null || v.venue_id === exp.venue_id),
-    ) ?? null;
-  const discount = voucher ? Math.round(base * 0.2 * 100) / 100 : 0;
+  const usable = (v: RewardVoucher) =>
+    v.user_id === user.id &&
+    v.status === 'issued' &&
+    (!v.expires_at || v.expires_at > now) &&
+    (v.venue_id === null || v.venue_id === exp.venue_id);
+
+  // Un solo beneficio: il 20% del livello ha priorità sul 10% di benvenuto.
+  const voucher20 = state.vouchers.find((v) => v.reward_type === 'discount_20_percent' && usable(v)) ?? null;
+  const welcome = state.vouchers.find((v) => v.reward_type === 'welcome_10_percent' && usable(v)) ?? null;
+  const voucher = voucher20 ?? welcome;
+  const pct = voucher ? voucher.value_pct / 100 : 0;
+  const discount = voucher ? Math.round(base * pct * 100) / 100 : 0;
   return {
     base,
     discount,
     amount: Math.round((base - discount) * 100) / 100,
     voucher,
-    reason: voucher ? 'premio 20% applicato' : 'premio 20% già utilizzato',
+    reason: voucher
+      ? voucher.reward_type === 'welcome_10_percent'
+        ? 'premio di benvenuto 10% applicato'
+        : 'premio 20% applicato'
+      : hasPrizeDiscount(user)
+        ? 'premio 20% già utilizzato'
+        : 'nessun premio disponibile',
   };
 }
 

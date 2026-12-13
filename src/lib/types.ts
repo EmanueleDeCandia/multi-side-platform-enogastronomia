@@ -121,6 +121,8 @@ export interface ReferralEdge {
   claim_confirmed_by: string | null;
   /** MF-04: prima prenotazione attribuita a questo edge. */
   converted_at: string | null;
+  /** MF-03: struttura in cui è avvenuta l'attribuzione in presenza. */
+  attributed_venue_id: string | null;
 }
 
 /** Sfida di Variazione lanciata da una struttura su una propria ricetta (§3.2). */
@@ -190,7 +192,7 @@ export interface Badge {
   issued_at: string;
 }
 
-export type RewardType = 'discount_20_percent' | 'free_overnight_stay';
+export type RewardType = 'discount_20_percent' | 'free_overnight_stay' | 'welcome_10_percent';
 
 export interface RewardVoucher {
   id: string;

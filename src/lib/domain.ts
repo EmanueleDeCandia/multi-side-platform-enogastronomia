@@ -83,8 +83,15 @@ export const CLAIM_WINDOW_DAYS = 14;
 /** Scadenze dei premi (MF-05). */
 export const VOUCHER_TTL_DAYS: Record<string, number> = {
   discount_20_percent: 90,
+  welcome_10_percent: 60,
   free_overnight_stay: 180,
 };
+
+/** MF-03: PIN giornaliero per l'attribuzione staff-assisted in struttura. */
+export function dailyPin(venueId: string, date: Date = new Date()): string {
+  const day = date.toISOString().slice(0, 10);
+  return createHmac('sha256', SECRET).update(`pin:${venueId}:${day}`).digest('hex').slice(0, 6).toUpperCase();
+}
 
 export function addDays(date: Date, days: number): string {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000).toISOString();

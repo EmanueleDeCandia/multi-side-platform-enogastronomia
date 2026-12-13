@@ -280,6 +280,22 @@ Test: **102** (25 nuovi in `tests/marketing.test.ts`). Restano fuori Wave 0: aut
 
 ---
 
+## 4-quater. Wave 1 del piano marketing implementata (presenza, premio invitato, kit, dashboard)
+
+| Feature | Implementazione | Evidenza |
+| --- | --- | --- |
+| MF-06 Premio di benvenuto | Nuovo `RewardType` `welcome_10_percent` (-10%), TTL **60 giorni** (`VOUCHER_TTL_DAYS.welcome_10_percent`), emesso **una sola volta** alla validazione del referral (primo voto, prima variante UGC o conferma claim) da `grantWelcomeReward`; `resolveBookingBenefit` applica **un solo** beneficio con il **20% prioritario** e motivazione testuale esplicita | test: TTL 60 giorni, nessun premio se l'edge resta `pending`, unico su più voti, priorità 20% su 10% |
+| MF-03 Presenza (motore) | `attributed_venue_id` sull'edge; `dailyPin(venueId)` = HMAC del giorno a 6 caratteri; `POST /api/referral/onsite` per il claim da QR del tavolo; `GET /api/venues/[id]/pin` e `POST /api/venues/[id]/attribution` (owner/admin + PIN, finestra **180 giorni**, auto-conferma) | prova live: PIN `F5A4D3` visibile a `u_ristoratore`, rifiutato a `u_chef`; PIN errato → 403; cliente registrato → edge `staff` confermato |
+| MF-03 Presenza (UI) | `InlineClaim` dentro il pannello di voto (dopo il voto, se non c'è referrer); `TableAttribution` su `/t/[token]` con QR del tavolo e codice al tavolo; pannello staff `VenueStaffPanel` in `/dashboard` con PIN del giorno e form di attribuzione | pagine 200 e flusso curl end-to-end |
+| MF-08 Kit ambassador | `/kit`: codice a 8 caratteri in grande, QR personale, modalità schermo intero per mostrarlo al tavolo, 3 messaggi pronti con copia immediata, condivisione WhatsApp/Telegram, card stampabile (`window.print` + `@media print`), link dal hub `/referral` | build + pagina |
+| MF-10 Dashboard marketing | `/marketing`: KPI aggregati (inviti, validati, prenotazioni attribuite, fatturato, conversione, K-factor), filtro per canale, funnel inviti→validati→convertiti→prenotazioni + premi emessi/usati, serie 14 giorni, tabella eventi di funnel senza dati personali; payload esteso `series`, `events`, `funnel` | test su forma del payload e assenza di email/nomi negli eventi |
+| P0 residuo | `GET /api/auth/demo-users` sostituisce l'endpoint con le email (solo id, nome, ruolo, tier, codice; 404 con `DEMO_MODE=0`), usato da `client.ts` e dal selettore in header | test `demoUsers` + mock client |
+
+Test: **116** totali (14 nuovi in `tests/wave1.test.ts`). Restano fuori Wave 1: invio email al
+referrer, lettura del QR con la fotocamera, export CSV della dashboard.
+
+---
+
 ## 5-bis. Idoneità alla produzione
 
 La revisione tecnica completa è in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).

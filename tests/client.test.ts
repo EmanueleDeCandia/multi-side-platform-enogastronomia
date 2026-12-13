@@ -44,7 +44,7 @@ const USERS = [
 // @ts-expect-error stub di fetch
 globalThis.fetch = async (url: string, init?: { headers?: Record<string, string> }) => {
   calls.push({ url, headers: init?.headers ?? {} });
-  if (url === '/api/auth/users') {
+  if (url === '/api/auth/demo-users' || url === '/api/auth/users') {
     const status = userStatusQueue.shift() ?? 200;
     return { ok: status === 200, status, json: async () => ({ users: USERS }) };
   }

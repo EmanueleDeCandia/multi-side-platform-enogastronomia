@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { db } from '@/lib/store';
 import { verifyToken } from '@/lib/domain';
 import { PROVINCE_NAMES } from '@/lib/types';
+import TableAttribution from '@/components/TableAttribution';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,6 +65,12 @@ export default async function TableQrPage({ params }: { params: Promise<{ token:
             ) : null}
             <Link className="btn" href="/iscriviti">Registrati (10 secondi)</Link>
           </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="wrap">
+          <TableAttribution tableToken={decoded} />
         </div>
       </section>
 

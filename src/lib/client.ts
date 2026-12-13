@@ -72,7 +72,7 @@ export function setCurrentUserId(id: string) {
 
 async function fetchUsers(): Promise<Array<{ id: string; role: string }>> {
   try {
-    const res = await fetch('/api/auth/users', { headers: { 'X-Device-Id': getDeviceId() } });
+    const res = await fetch('/api/auth/demo-users', { headers: { 'X-Device-Id': getDeviceId() } });
     if (!res.ok) return [];
     const data = (await res.json()) as { users?: Array<{ id: string; role: string }> };
     return data.users ?? [];

@@ -17,8 +17,10 @@ Verifica sul codice del branch `arena/9957fc9e-multi-side-platform-enogastron` �
 | **MF-04** Prenotazioni attribuite | ✅ | `referral_edge_id` e `attributed_referrer_id` sul booking, `converted_at` sull'edge, fatturato per referrer, metriche per canale con conversione ≤100% | Dashboard marketing (MF-10) |
 | **MF-05** Motore premi unico | ✅ | Voucher consumato al checkout (`used_on_booking_id`), scadenza 90/180 giorni con job in lettura, riscatto autenticato dalla struttura, niente doppio 20% | Cap annuale e budget per campagna |
 | **MF-11** Anti-frode base | 🟡 | Rate limit su registrazione, claim, lookup, riscatto; riscatto riservato alla struttura; audit `marketingEvents` | Fingerprint server-side, OTP email, anomaly detection |
-| **MF-03** Presenza | ⏳ prossima fase | — | QR personale a schermo intero, codice al tavolo, staff-assisted con PIN, banner post-voto |
-| **MF-06 / MF-08 / MF-10** | ⏳ | — | Premio di benvenuto, kit ambassador, dashboard KPI |
+| **MF-03** Presenza | ✅ | `attributed_venue_id` sull'edge; `POST /api/referral/onsite` (QR `table_qr` del tavolo); PIN giornaliero `dailyPin(venueId)` esposto a owner/admin con `GET /api/venues/[id]/pin`; `POST /api/venues/[id]/attribution` (PIN + owner/admin, finestra **180 giorni**, auto-conferma); banner `InlineClaim` dopo il voto e blocco `TableAttribution` su `/t/[token]` | Lettura del QR tavolo con la fotocamera e notifica al referrer (MF-09) |
+| **MF-06** Premio invitato | ✅ | `welcome_10_percent` emesso una sola volta alla validazione (voto/UGC/claim confermato), TTL **60 giorni**, un solo beneficio per prenotazione con **20% prioritario** | Cap premio di benvenuto per campagna (MF-07) |
+| **MF-08** Kit ambassador | ✅ | `/kit`: codice a 8 caratteri, QR personale, schermo intero per il tavolo, 3 messaggi pronti con copia, WhatsApp/Telegram, card stampabile via `window.print` + foglio di stile `@media print` | Kit per struttura (multi-ambassador sul punto vendita) |
+| **MF-10** Dashboard marketing | ✅ | `/marketing`: KPI (inviti, validati, prenotazioni attribuite, fatturato, conversione, K-factor), filtro per canale, funnel, serie 14 giorni, eventi di funnel senza dati personali; pannello staff PIN/attribuzione in `/dashboard` | Export CSV e confronto periodi (W2) |
 | **MF-07 / MF-09 / MF-12–14** | 🗓 | — | Codici di campagna, lifecycle, A/B, B2B, stagioni |
 
 **Scostamenti rispetto al piano**: (a) la conferma del claim è in-app (manca l'invio email, MF-09);
@@ -271,8 +273,8 @@ Sforzo: S ≤ 3 giorni · M ≤ 2 settimane · L > 2 settimane.
 
 | Ondata | Contenuto | Dipendenze | Esito atteso |
 | --- | --- | --- | --- |
-| **W0 — con il piano di implementazione** | MF-01, MF-02, MF-04, MF-05 (parte checkout), MF-11 (base) + P0 tecnici di `REVISIONE_PRODUZIONE.md` | Auth reale, Postgres, rate limit, eventi | Attribuzione corretta e misurabile, premi sotto controllo |
-| **W1 — 0–8 settimane dal go-live** | MF-03, MF-05 (riscatto), MF-06, MF-08, MF-10 | W0 | Conversioni in presenza catturate, dashboard marketing |
+| **W0 — con il piano di implementazione** ✅ | MF-01, MF-02, MF-04, MF-05 (parte checkout), MF-11 (base) + P0 tecnici di `REVISIONE_PRODUZIONE.md` | Auth reale, Postgres, rate limit, eventi | Attribuzione corretta e misurabile, premi sotto controllo |
+| **W1 — 0–8 settimane dal go-live** ✅ | MF-03, MF-05 (riscatto), MF-06, MF-08, MF-10 | W0 | Conversioni in presenza catturate, dashboard marketing |
 | **W2 — 2–4 mesi** | MF-07, MF-09, MF-11 (avanzato) | W1, email transazionali | K-factor per canale, lifecycle attivo |
 | **W3 — 4–6 mesi** | MF-12, MF-13, MF-14 | W2, volumi sufficienti | Ottimizzazione e scala B2B |
 

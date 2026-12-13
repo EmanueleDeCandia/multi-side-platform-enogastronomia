@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 102 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, client)
+npm test           # 116 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, client)
 npm run typecheck
 npm run build
 ```
@@ -103,6 +103,25 @@ dell'invio, con conferma “Invitato da …”. Chi si iscrive senza codice può
 **attribuite** al referral validato (`referral_edge_id`) e il fatturato è leggibile
 per canale (`/api/referral/metrics`). Il premio 20% è **unico**: si consuma come
 voucher al checkout e scade dopo 90 giorni (180 per il pernottamento).
+
+### Presenza, premi e kit (Wave 1 marketing)
+
+Chi è al tavolo può attribuire l'invito in tre modi: **QR del tavolo** (`/t/[token]`),
+**codice detto al personale** o **attribuzione staff** dalla dashboard con il **PIN del
+giorno** (`GET /api/venues/[id]/pin`, sola struttura). L'attribuzione staff vale fino a
+**180 giorni** dall'iscrizione e auto-conferma il referral.
+
+Il premio di benvenuto **-10%** (`welcome_10_percent`) viene emesso una sola volta alla
+validazione del referral e dura **60 giorni**; su una prenotazione si applica **un solo**
+beneficio, con il **20% prioritario**.
+
+- `/kit` — kit ambassador: codice, QR personale a schermo intero, messaggi pronti, card stampabile.
+- `/marketing` — dashboard: KPI, filtro per canale, funnel, serie 14 giorni, eventi senza dati personali.
+- `/dashboard` — pannello staff con PIN del giorno e attribuzione in presenza.
+
+Endpoint aggiunti: `POST /api/referral/onsite`, `GET /api/venues/[id]/pin`,
+`POST /api/venues/[id]/attribution`, `GET /api/auth/demo-users` (solo id/nome/ruolo/tier/codice,
+nessuna email; `DEMO_MODE=0` ⇒ 404).
 
 ### Sfide di Variazione
 

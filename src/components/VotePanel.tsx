@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/client';
 import ReferralTracker from './ReferralTracker';
+import InlineClaim from './InlineClaim';
 
 interface VoteResponse {
   ok: boolean;
@@ -86,6 +87,7 @@ export default function VotePanel({ recipeId, title }: { recipeId: string; title
             <Link className="btn small primary" href="/referral">Apri il grafo referral</Link>
             <Link className="btn small" href="/#esperienze">Prenota un&apos;esperienza</Link>
           </div>
+          <InlineClaim />
           <ReferralTracker compact />
         </div>
       ) : null}
