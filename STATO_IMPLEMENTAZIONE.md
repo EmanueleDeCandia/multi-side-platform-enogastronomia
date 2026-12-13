@@ -37,6 +37,16 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | Voucher non legato alla struttura votata | Il bonus 20% viene emesso sulla struttura della ricetta votata (fallback circuito) | `issueVouchers` |
 | Seed incoerente | Invitati `pending` senza voti; edge con timestamp e sorgente; certificati firmati | `src/lib/seed.ts` (schema v2, reset automatico del DB) |
 
+### Riserve aperte sulla qualità dell'attribuzione
+
+La verifica funzionale è positiva (edge `pending` → `validated`, 2 livelli, pesi, audit trail),
+ma una revisione di prodotto ha rilevato difetti di robustezza e congruenza dei premi:
+codice **case-sensitive** e silenzioso, nessun recupero post-iscrizione, prenotazioni **non
+attribuite**, doppio sconto 20% (voucher + sconto automatico), riscatto voucher **anonimo**,
+premi senza scadenza. Dettaglio, prove e piano: [`PIANO_MARKETING_FEATURE.md`](PIANO_MARKETING_FEATURE.md).
+Le voci #23 e #24 restano **I** (il meccanismo esiste e funziona nel caso felice); le
+correzioni sono pianificate come MF-01…MF-11.
+
 ### Come provarlo (live preview)
 
 - `/referral` → hub completo (utenti demo: **Luca Moretti**, **Sara Conti**, **Elena Vitale**).
@@ -230,6 +240,25 @@ dall'organizzatore all'ingresso).
 | Bassa | Enforcement privilegi L4 (accrediti evento, priorità degustazioni) | ~0,5 iterazione | Flag su prenotazioni/booking |
 | Bassa | Rate limiting e verifica IP/OTP reale | dipende dall'infra | Middleware + Redis in produzione |
 | Bassa | A/B con assegnazione e metriche per variante | ~1 iterazione | Bucket utente persistito + aggregazione eventi |
+
+---
+
+## 4-bis. Attribuzioni referral e premi: esito della verifica
+
+Sintesi della revisione di prodotto (dettaglio in [`PIANO_MARKETING_FEATURE.md`](PIANO_MARKETING_FEATURE.md)):
+
+| Ambito | Esito | Priorità |
+| --- | --- | --- |
+| Codice invito inserito dall'invitato | Funziona, ma **case-sensitive** e silenzioso su codice errato (prove A1/A2) | Alta |
+| Recupero post-iscrizione (conversioni in presenza) | **Assente** | Alta |
+| Attribuzione delle prenotazioni | **Assente**: 0 prenotazioni attribuite su 3 | Alta |
+| Congruenza premi | Soglie corrette e idempotenti, ma **doppio 20%** (voucher + sconto) e premi senza scadenza | Alta |
+| Riscatto voucher | Atomico ma **senza autenticazione né verifica struttura** (prova A4) | Alta |
+| Canali/campagne | Un solo codice personale: nessuna lettura per canale | Media |
+| Inviti pending | Nessuna scadenza né promemoria | Media |
+
+Piano operativo: 14 feature in 4 ondate (W0 con il piano di implementazione, poi presenza,
+campagne, sperimentazione), con north star *prenotazioni attribuite ogni 1.000 inviti validati*.
 
 ---
 
