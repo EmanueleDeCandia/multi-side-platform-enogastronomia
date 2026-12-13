@@ -170,10 +170,14 @@ describe('5) Integrità: voto unico, auto-referral, anti-sybil', () => {
   it('doppio voto sulla stessa ricetta rifiutato', () => {
     const state = buildSeed();
     const user = state.users.find((u) => u.id === 'u_votante')!;
-    const first = castVote(state, user, 'r_frustingo', user.device_id);
+    const free = state.recipes.find(
+      (r) => !state.votes.some((v) => v.user_id === user.id && v.recipe_id === r.id),
+    )!;
+    const first = castVote(state, user, free.id, user.device_id);
     assert.equal(first.ok, true);
-    const second = castVote(state, user, 'r_frustingo', user.device_id);
+    const second = castVote(state, user, free.id, user.device_id);
     assert.equal(second.ok, false);
+    assert.match(second.reason ?? '', /voto già espresso/);
   });
 
   it('auto-referral bloccato', () => {

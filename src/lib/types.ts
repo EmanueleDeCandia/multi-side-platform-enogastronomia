@@ -97,6 +97,8 @@ export interface Vote {
   created_at: string;
 }
 
+export type ReferralValidationSource = 'vote' | 'ugc' | 'vip_invite';
+
 export interface ReferralEdge {
   id: string;
   referrer_id: string;
@@ -105,8 +107,11 @@ export interface ReferralEdge {
   invited_role: Role | null;
   status: 'pending' | 'validated';
   impact_weight: number;
-  token: string;
+  token: string; // referral_token firmato HMAC (audit trail)
   created_at: string;
+  /** Audit trail: quando e come l'invito è stato validato (§4.3). */
+  validated_at: string | null;
+  validation_source: ReferralValidationSource | null;
 }
 
 export type BadgeType = 'badge' | 'impact_distinction' | 'verifiable_certificate';
@@ -227,6 +232,7 @@ export interface TableQr {
 }
 
 export interface DbState {
+  schema_version: number;
   users: User[];
   venues: Venue[];
   recipes: Recipe[];

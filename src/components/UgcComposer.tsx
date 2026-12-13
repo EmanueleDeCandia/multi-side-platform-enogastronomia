@@ -35,6 +35,8 @@ export default function UgcComposer({ recipeId, baseIngredients, baseTechniques 
   const [ingredients, setIngredients] = useState<Ingredient[]>(baseIngredients);
   const [techniques, setTechniques] = useState<string[]>(baseTechniques);
   const [notes, setNotes] = useState('');
+  const [media, setMedia] = useState<string[]>([]);
+  const [mediaDraft, setMediaDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ id: string; title: string; badge: string | null } | null>(null);
   const [error, setError] = useState('');
@@ -84,7 +86,7 @@ export default function UgcComposer({ recipeId, baseIngredients, baseTechniques 
           })),
           modified_techniques: techniques,
           tasting_notes: notes.trim(),
-          media_urls: [],
+          media_urls: media.map((m) => m.trim()).filter(Boolean),
         }),
       });
       setDone({ id: d.variation.id, title: d.variation.title, badge: d.newBadge?.label ?? null });
@@ -202,6 +204,45 @@ export default function UgcComposer({ recipeId, baseIngredients, baseTechniques 
             {techniques.length} tecniche selezionate
             {addedIngredients.length > 0 ? ` · ${addedIngredients.length} ingredienti nuovi rispetto all'originale` : ''}
           </p>
+        </div>
+
+        <div className="field full">
+          <label htmlFor="ugc-media">Foto o video dell&apos;esecuzione (URL)</label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              id="ugc-media"
+              value={mediaDraft}
+              onChange={(e) => setMediaDraft(e.target.value)}
+              placeholder="https://… immagine o video dell'impiattamento"
+              style={{ flex: 1, minWidth: 240 }}
+            />
+            <button
+              className="btn small"
+              disabled={!mediaDraft.trim()}
+              onClick={() => {
+                setMedia((cur) => [...cur, mediaDraft.trim()]);
+                setMediaDraft('');
+              }}
+            >
+              Aggiungi media
+            </button>
+          </div>
+          {media.length > 0 ? (
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, fontWeight: 700 }}>
+              {media.map((m, i) => (
+                <li key={`${m}-${i}`} style={{ marginBottom: 4 }}>
+                  <span className="mono">{m}</span>{' '}
+                  <button className="btn small" onClick={() => setMedia((cur) => cur.filter((_, idx) => idx !== i))}>
+                    Rimuovi
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p style={{ fontSize: 12, fontWeight: 600, margin: '8px 0 0' }}>
+              La scheda tecnica della variante richiede almeno un media tra foto e video.
+            </p>
+          )}
         </div>
 
         <div className="field full">

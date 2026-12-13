@@ -40,6 +40,8 @@ interface Analytics {
   surveys: number;
   surveyAnswers: Array<{ question: string; answer: string }>;
   visibilityScore: number;
+  communityCatalyst: boolean;
+  ugcToLeader: number;
 }
 
 export default function DashboardPage() {
@@ -201,6 +203,9 @@ export default function DashboardPage() {
               {venue.type} · Visibilità {venue.visibility_score}/100
             </span>
           ) : null}
+          {analytics?.communityCatalyst ? (
+            <span className="mode-tag" style={{ background: 'var(--green)' }}>Catalizzatore di Community</span>
+          ) : null}
         </div>
 
         {msg ? <div className="notice ok">{msg}</div> : null}
@@ -215,6 +220,10 @@ export default function DashboardPage() {
             <div className="kv-box"><b>{analytics.technicalAvg || '—'}</b><span>Media tecnica</span></div>
             <div className="kv-box"><b>{analytics.kFactor}</b><span>K-factor</span></div>
             <div className="kv-box"><b>{analytics.surveys}</b><span>Risposte survey</span></div>
+            <div className="kv-box">
+              <b>{analytics.communityCatalyst ? 'Sì' : `−${analytics.ugcToLeader}`}</b>
+              <span>{analytics.communityCatalyst ? 'Badge Catalizzatore' : 'Re-Cook dal leader'}</span>
+            </div>
           </div>
         ) : null}
 
@@ -352,7 +361,7 @@ export default function DashboardPage() {
                 </button>
                 {qrToken ? (
                   <div style={{ marginTop: 16, textAlign: 'center' }}>
-                    <QrCode value={qrToken} size={150} label={qrLabel} />
+                    <QrCode value={`/t/${encodeURIComponent(qrToken)}`} size={150} label={qrLabel} />
                   </div>
                 ) : null}
               </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/client';
 import ReferralTracker from './ReferralTracker';
@@ -80,6 +81,10 @@ export default function VotePanel({ recipeId, title }: { recipeId: string; title
             <button className="btn small" onClick={sendSurvey} disabled={!surveyAnswer || surveyDone}>
               {surveyDone ? 'Grazie, risposta registrata' : 'Invia risposta'}
             </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '12px 0' }}>
+            <Link className="btn small primary" href="/referral">Apri il grafo referral</Link>
+            <Link className="btn small" href="/#esperienze">Prenota un&apos;esperienza</Link>
           </div>
           <ReferralTracker compact />
         </div>

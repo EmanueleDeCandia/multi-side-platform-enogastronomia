@@ -353,3 +353,46 @@ input, select, textarea { font-family: inherit; }
   .lb-row { grid-template-columns: 48px 1fr auto; }
   .lb-row .lb-link { display: none; }
 }
+
+/* ── Referral hub: link, albero, audit trail, Hall of Fame ───────────────── */
+.referral-hero { background: var(--olive); border-bottom: var(--border); }
+.referral-hero .wrap { padding-top: 38px; padding-bottom: 34px; }
+.referral-hero h1 { font-size: clamp(38px, 6vw, 74px); font-weight: 900; text-transform: uppercase; letter-spacing: -2px; line-height: 0.94; margin: 0 0 12px; }
+.referral-hero h1 .outline { color: transparent; -webkit-text-stroke: 2.5px var(--ink); }
+.referral-badges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.share-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.upline-card { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; border: var(--border); background: var(--paper-2); padding: 14px; }
+.upline-card .u-name { font-weight: 900; font-size: 18px; text-transform: uppercase; }
+.upline-card .u-meta { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; }
+.upline-card .u-status { margin-left: auto; text-align: right; }
+.upline-card .u-status small { display: block; font-size: 10px; font-weight: 700; margin-top: 4px; }
+.status-pill { display: inline-block; border: 2px solid var(--ink); font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; padding: 3px 8px; }
+.status-pill.ok { background: var(--green); }
+.status-pill.pending { background: var(--yellow); }
+.tree { display: flex; flex-direction: column; gap: 10px; }
+.tree-node { border: var(--border); background: #fff; }
+.tree-level1 { display: flex; gap: 10px; align-items: center; padding: 12px; flex-wrap: wrap; background: var(--paper); border-bottom: 0; }
+.tree-children { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; padding: 10px 12px 12px 36px; background: var(--paper-2); border-top: 2px dashed var(--ink); }
+.child-card { border: 1.5px solid var(--ink); background: #fff; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.depth-tag { font-size: 10px; font-weight: 900; padding: 3px 6px; border: 1.5px solid var(--ink); background: #fff; }
+.depth-tag.l1 { background: var(--cyan); }
+.depth-tag.l2 { background: var(--purple); color: #fff; }
+.hall-row { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1.5px solid var(--paper-2); flex-wrap: wrap; }
+.hall-row:last-child { border-bottom: none; }
+.hall-row .pos { font-weight: 900; font-size: 16px; width: 26px; text-align: center; }
+.hall-row .pos.first { background: var(--yellow); border: 2px solid var(--ink); }
+.hall-stats { text-align: center; min-width: 52px; }
+.hall-stats b { display: block; font-size: 18px; font-weight: 900; line-height: 1; }
+.hall-stats span { font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; }
+.hall-score { margin-left: auto; background: var(--ink); color: #fff; font-weight: 900; padding: 6px 10px; min-width: 52px; text-align: center; }
+.cert-row { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1.5px solid var(--paper-2); flex-wrap: wrap; }
+.cert-row:last-child { border-bottom: none; }
+.cert-verified { display: flex; gap: 18px; align-items: center; justify-content: space-between; border: var(--border); background: var(--paper-2); box-shadow: var(--shadow); padding: 20px; margin-bottom: 20px; flex-wrap: wrap; }
+.cert-verified .cv-kicker { font-size: 10px; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; }
+.cert-verified .cv-name { font-size: 26px; font-weight: 900; text-transform: uppercase; line-height: 1.05; }
+.cert-verified .cv-stamp { border: 3px solid var(--green); color: var(--olive-deep); font-weight: 900; letter-spacing: 3px; padding: 10px 16px; transform: rotate(-4deg); background: #fff; }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; font-weight: 600; line-height: 1.5; }
+.steps b { text-transform: uppercase; font-size: 12px; letter-spacing: 0.5px; }
+@media (max-width: 900px) {
+  .tree-children { padding-left: 12px; }
+}

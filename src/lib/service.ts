@@ -11,19 +11,24 @@ import type {
 } from './types';
 import {
   averageTechnicalScore,
+  buildReferralTree,
   canRefer,
   canVote,
   compositeScore,
   computeReferralStats,
   deviceAccountCount,
   evaluateTier,
+  findUpline,
   kFactor,
   MAX_ACCOUNTS_PER_DEVICE,
   newId,
   newReferralCode,
+  referralKpis,
+  verifyCertificate,
   signToken,
   TIER_BADGE_CODES,
   TIER_LABELS,
+  tierProgress,
   vouchersForTier,
   weightedTechnicalScore,
   xpForAction,
@@ -75,6 +80,19 @@ export function leaderboard(state: DbState): Array<{ recipe: Recipe; scores: Rec
     .sort((a, b) => b.scores.composite - a.scores.composite);
 }
 
+/** Validazione tracciata di un invito: stato, peso, timestamp e sorgente (§4.3). */
+export function markReferralValidated(
+  edge: ReferralEdge,
+  source: 'vote' | 'ugc' | 'vip_invite',
+  when: string = new Date().toISOString(),
+): void {
+  if (edge.status === 'validated') return;
+  edge.status = 'validated';
+  edge.impact_weight = edge.depth_level === 1 ? 1 : 0.5;
+  edge.validated_at = when;
+  edge.validation_source = source;
+}
+
 // ── Voto + validazione referral + tier + voucher ──────────────────────────────
 
 export interface VoteResult {
@@ -89,14 +107,16 @@ export interface VoteResult {
 
 function issueBadge(state: DbState, userId: string, code: string, label: string, type: Badge['type'], meta: Record<string, unknown>): Badge | null {
   if (state.badges.some((b) => b.user_id === userId && b.code === code)) return null;
+  const id = newId('badge');
   const badge: Badge = {
-    id: newId('badge'),
+    id,
     user_id: userId,
     type,
     code,
     label,
     metadata_json: meta,
-    verification_hash: signToken({ kind: 'badge', user_id: userId, code }).slice(0, 24),
+    // Token firmato HMAC completo: il badge è verificabile pubblicamente (§4.2)
+    verification_hash: signToken({ kind: 'verifiable_certificate', badge_id: id, user_id: userId, code }),
     issued_at: new Date().toISOString(),
   };
   state.badges.push(badge);
@@ -106,11 +126,16 @@ function issueBadge(state: DbState, userId: string, code: string, label: string,
 function issueVouchers(state: DbState, user: User, tier: Tier | null): RewardVoucher[] {
   const toIssue = vouchersForTier(tier, state.vouchers, user.id);
   const issued: RewardVoucher[] = [];
+  // Circuito aderente: se l'utente ha votato una ricetta, il voucher sconto è
+  // spendibile presso la struttura di quella ricetta (fallback: circuito).
+  const lastVote = [...state.votes].reverse().find((v) => v.user_id === user.id);
+  const votedRecipe = lastVote ? state.recipes.find((r) => r.id === lastVote.recipe_id) : undefined;
+  const venueOfVote = votedRecipe?.venue_id ?? null;
   for (const t of toIssue) {
     const v: RewardVoucher = {
       id: newId('vou'),
       user_id: user.id,
-      venue_id: t.venue_id,
+      venue_id: t.venue_id ?? (t.reward_type === 'discount_20_percent' ? venueOfVote : null),
       reward_type: t.reward_type,
       qr_token: '',
       status: 'issued',
@@ -174,8 +199,7 @@ export function castVote(state: DbState, user: User, recipeId: string, deviceId:
   if (pending) {
     const ref = canRefer(pending.referrer_id, user.id);
     if (ref.ok) {
-      pending.status = 'validated';
-      pending.impact_weight = pending.depth_level === 1 ? 1 : 0.5;
+      markReferralValidated(pending, 'vote', vote.created_at);
       referralValidated = true;
       const referrer = state.users.find((u) => u.id === pending.referrer_id);
       if (referrer) referrer.xp_points += xpForAction('referral_validated');
@@ -233,6 +257,7 @@ export function registerWithReferral(
   state.users.push(user);
 
   let edge: ReferralEdge | undefined;
+  void edge;
   if (input.referralCode) {
     const referrer = state.users.find((u) => u.referral_code === input.referralCode);
     if (referrer && canRefer(referrer.id, user.id).ok) {
@@ -246,6 +271,8 @@ export function registerWithReferral(
         impact_weight: 0,
         token: signToken({ kind: 'referral', referrer_id: referrer.id, referred_id: user.id }),
         created_at: new Date().toISOString(),
+        validated_at: null,
+        validation_source: null,
       };
       state.referralEdges.push(edge);
     }
@@ -306,8 +333,7 @@ export function createUgc(
   // Validazione referral anche via UGC (§4.3)
   const pending = state.referralEdges.find((e) => e.referred_id === author.id && e.status === 'pending');
   if (pending) {
-    pending.status = 'validated';
-    pending.impact_weight = pending.depth_level === 1 ? 1 : 0.5;
+    markReferralValidated(pending, 'ugc', variation.created_at);
     const referrer = state.users.find((u) => u.id === pending.referrer_id);
     if (referrer) refreshTier(state, referrer);
   }
@@ -376,8 +402,11 @@ export function acceptVipInvite(state: DbState, token: string, userId: string) {
   // Se l'invito è stato inviato da un utente, crea/aggiorna il referral edge
   // così il mittente progredisce verso Carismatico del Gusto (§4.1 L4).
   if (invite.sender_kind === 'user') {
+    // L'accettazione di un invito nominativo da parte di un VIP/Chef è
+    // partecipazione attiva: il referral viene validato con sorgente tracciata.
     const existing = state.referralEdges.find((e) => e.referrer_id === invite.sender_id && e.referred_id === user.id);
     if (!existing) {
+      const now = new Date().toISOString();
       state.referralEdges.push({
         id: newId('edge'),
         referrer_id: invite.sender_id,
@@ -387,8 +416,13 @@ export function acceptVipInvite(state: DbState, token: string, userId: string) {
         status: 'validated',
         impact_weight: 1,
         token: signToken({ kind: 'referral', referrer_id: invite.sender_id, referred_id: user.id }),
-        created_at: new Date().toISOString(),
+        created_at: now,
+        validated_at: now,
+        validation_source: 'vip_invite',
       });
+    } else {
+      existing.invited_role = invite.target_role;
+      markReferralValidated(existing, 'vip_invite');
     }
     const sender = state.users.find((u) => u.id === invite.sender_id);
     if (sender) refreshTier(state, sender);
@@ -470,5 +504,136 @@ export function venueAnalytics(state: DbState, venueId: string) {
     surveys: surveys.length,
     surveyAnswers: surveys.map((s) => ({ question: s.question, answer: s.answer })),
     visibilityScore: state.venues.find((v) => v.id === venueId)?.visibility_score ?? 0,
+    // Badge B2B "Catalizzatore di Community": la struttura è prima per Re-Cook generati
+    communityCatalyst: (() => {
+      const counts = communityCatalysts(state);
+      const max = Math.max(0, ...Object.values(counts));
+      return max > 0 && counts[venueId] === max;
+    })(),
+    ugcToLeader: (() => {
+      const counts = communityCatalysts(state);
+      const max = Math.max(0, ...Object.values(counts));
+      return max > 0 ? max - counts[venueId] : 0;
+    })(),
   };
+}
+
+// ── Referral hub: grafo tracciato, KPI, classifica, certificati ──────────────
+
+export interface ReferralGraphPayload {
+  user: User;
+  stats: ReturnType<typeof computeReferralStats>;
+  kpis: ReturnType<typeof referralKpis>;
+  progress: ReturnType<typeof tierProgress>;
+  hasVote: boolean;
+  upline: { referrer: User | null; edge: ReferralEdge } | null;
+  tree: ReturnType<typeof buildReferralTree>;
+  edges: Array<ReferralEdge & { referred: User | null; referrer: User | null }>;
+  vouchers: RewardVoucher[];
+  badges: Badge[];
+  referralCode: string;
+  referralLink: string;
+  inviteLink: string;
+}
+
+export function referralGraph(state: DbState, userId: string): ReferralGraphPayload | null {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) return null;
+  const byId = usersById(state);
+  const stats = computeReferralStats(user.id, state.referralEdges, byId);
+  const hasVote = state.votes.some((v) => v.user_id === user.id);
+  const mine = state.referralEdges.filter((e) => e.referrer_id === user.id || e.referred_id === user.id);
+  const downlineIds = new Set(state.referralEdges.filter((e) => e.referrer_id === user.id).map((e) => e.referred_id));
+  const edges = state.referralEdges
+    .filter((e) => mine.includes(e) || (downlineIds.has(e.referrer_id) && e.depth_level === 2))
+    .map((e) => ({
+      ...e,
+      referred: byId.get(e.referred_id) ?? null,
+      referrer: byId.get(e.referrer_id) ?? null,
+    }));
+
+  return {
+    user,
+    stats,
+    kpis: referralKpis(user.id, state.referralEdges),
+    progress: tierProgress(stats, hasVote),
+    hasVote,
+    upline: findUpline(user.id, state.referralEdges, byId),
+    tree: buildReferralTree(user.id, state.referralEdges, byId),
+    edges,
+    vouchers: state.vouchers.filter((v) => v.user_id === user.id),
+    badges: state.badges.filter((b) => b.user_id === user.id),
+    referralCode: user.referral_code,
+    referralLink: `/iscriviti?ref=${user.referral_code}`,
+    inviteLink: `/invito/${user.referral_code}`,
+  };
+}
+
+export interface ReferralLeaderRow {
+  user_id: string;
+  name: string;
+  role: User['role'];
+  status_tier: Tier | null;
+  referral_code: string;
+  directValidated: number;
+  depth2Validated: number;
+  impactScore: number;
+  vipInNetwork: boolean;
+}
+
+/**
+ * Hall of Fame del referral: ordinata per impatto della rete
+ * (10 pt per invito diretto validato, 15 pt per 2° livello, 25 pt per VIP/Chef).
+ */
+export function referralLeaderboard(state: DbState, limit = 10): ReferralLeaderRow[] {
+  const byId = usersById(state);
+  const rows = state.users
+    .map((u) => {
+      const stats = computeReferralStats(u.id, state.referralEdges, byId);
+      return {
+        user_id: u.id,
+        name: u.name,
+        role: u.role,
+        status_tier: u.status_tier,
+        referral_code: u.referral_code,
+        directValidated: stats.directValidated,
+        depth2Validated: stats.depth2Validated,
+        impactScore: stats.directValidated * 10 + stats.depth2Validated * 15 + (stats.vipInNetwork ? 25 : 0),
+        vipInNetwork: stats.vipInNetwork,
+      };
+    })
+    .filter((r) => r.directValidated > 0)
+    .sort((a, b) => b.impactScore - a.impactScore || b.directValidated - a.directValidated);
+  return rows.slice(0, limit);
+}
+
+/** Verifica pubblica di un certificato: token firmato + record nel registro badge. */
+export function verifyCertificateRecord(state: DbState, token: string) {
+  const payload = verifyCertificate(token);
+  if (!payload) return { valid: false as const, reason: 'certificato non valido o manomesso' };
+  const badge = state.badges.find((b) => b.id === payload.badge_id);
+  if (!badge || badge.user_id !== payload.user_id || badge.code !== payload.code) {
+    return { valid: false as const, reason: 'certificato non presente nel registro ufficiale' };
+  }
+  const holder = state.users.find((u) => u.id === badge.user_id) ?? null;
+  const stats = holder ? computeReferralStats(holder.id, state.referralEdges, usersById(state)) : null;
+  const byId = usersById(state);
+  return {
+    valid: true as const,
+    badge,
+    holder,
+    stats,
+    upline: holder ? findUpline(holder.id, state.referralEdges, byId) : null,
+    issuedCount: state.badges.filter((b) => b.user_id === badge.user_id).length,
+  };
+}
+
+/** Badge B2B "Catalizzatore di Community" (§3.3): struttura con più Re-Cook. */
+export function communityCatalysts(state: DbState): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const v of state.venues) {
+    const ids = new Set(state.recipes.filter((r) => r.venue_id === v.id).map((r) => r.id));
+    counts[v.id] = state.ugcVariations.filter((u) => ids.has(u.base_recipe_id)).length;
+  }
+  return counts;
 }

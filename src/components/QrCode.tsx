@@ -7,8 +7,14 @@ export default function QrCode({ value, size = 120, label }: { value: string; si
 
   useEffect(() => {
     let alive = true;
+    // I QR devono contenere un URL scansionabile (non il token grezzo):
+    // i path relativi vengono risolti sull'origine corrente.
+    const target =
+      value.startsWith('/') && typeof window !== 'undefined'
+        ? `${window.location.origin}${value}`
+        : value;
     import('qrcode')
-      .then((QRCode) => QRCode.toDataURL(value, { width: size * 2, margin: 1 }))
+      .then((QRCode) => QRCode.toDataURL(target, { width: size * 2, margin: 1 }))
       .then((url) => {
         if (alive) setSrc(url);
       })

@@ -7,6 +7,9 @@ import { signToken, newId } from './domain';
 
 const NOW = '2025-11-01T10:00:00.000Z';
 
+/** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
+export const SCHEMA_VERSION = 2;
+
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
     referral_code: partial.id.replace('u_', '').toUpperCase().slice(0, 6),
@@ -56,6 +59,11 @@ export function buildSeed(): DbState {
   // u_chef: 6 diretti (community chef con rete attiva)
   for (let i = 1; i <= 6; i++) mk(`u_h_f${i}`, `Amico Chef ${i}`);
 
+  mk('u_pend_1', 'Marco in attesa di voto');
+  mk('u_pend_2', 'Chiara in attesa di voto');
+  mk('u_v_f1', 'Amico diretto di Luca');
+  mk('u_v_g1', 'Amico di 2° livello di Luca');
+
   const allUsers = [...users, ...extraUsers];
   const byId = new Map(allUsers.map((u) => [u.id, u]));
 
@@ -64,16 +72,20 @@ export function buildSeed(): DbState {
     referred: string,
     depth: 1 | 2,
     invited_role: User['role'] | null = null,
+    status: 'pending' | 'validated' = 'validated',
+    createdAt: string = NOW,
   ) => ({
     id: newId('edge'),
     referrer_id: referrer,
     referred_id: referred,
     depth_level: depth as 1 | 2,
     invited_role,
-    status: 'validated' as const,
-    impact_weight: depth === 1 ? 1 : 0.5,
+    status,
+    impact_weight: status === 'validated' ? (depth === 1 ? 1 : 0.5) : 0,
     token: signToken({ kind: 'referral', referrer_id: referrer, referred_id: referred }),
-    created_at: NOW,
+    created_at: createdAt,
+    validated_at: status === 'validated' ? createdAt : null,
+    validation_source: status === 'validated' ? ('vote' as const) : null,
   });
 
   const referralEdges = [
@@ -89,6 +101,12 @@ export function buildSeed(): DbState {
     edge('u_c_f2', 'u_c_g3', 2),
     ...[1, 2, 3, 4, 5, 6].map((i) => edge('u_chef', `u_h_f${i}`, 1)),
     edge('u_votante', 'u_a_f1', 1), // rete incrociata leggera
+    // Tracciabilità completa: inviti in attesa di validazione (l'invitato non ha
+    // ancora votato/pubblicato) e propagazione di 2° livello già verificata.
+    edge('u_votante', 'u_v_f1', 1, null, 'validated', '2025-10-02T09:12:00.000Z'),
+    edge('u_votante', 'u_pend_1', 1, null, 'pending', '2025-10-28T18:40:00.000Z'),
+    edge('u_v_f1', 'u_v_g1', 2, null, 'validated', '2025-10-19T11:05:00.000Z'),
+    edge('u_ambasciatore', 'u_pend_2', 1, null, 'pending', '2025-10-30T08:15:00.000Z'),
   ];
 
   const venues = [
@@ -282,10 +300,14 @@ export function buildSeed(): DbState {
     ['r_cacciannanz', 15], ['r_frustingo', 13], ['r_cargiu', 9], ['r_lonzino', 7],
   ];
   const votes: DbState['votes'] = [];
+  // Gli invitati in attesa di validazione non devono avere voti: il loro stato
+  // pending è coerente e si sblocca solo con un voto reale (audit trail §4.3).
+  const pendingIds = new Set(['u_pend_1', 'u_pend_2']);
+  const voterPool = allUsers.filter((u) => !pendingIds.has(u.id));
   let vi = 0;
   for (const [recipeId, n] of votePlan) {
     for (let i = 0; i < n; i++) {
-      const voter = allUsers[vi % allUsers.length];
+      const voter = voterPool[vi % voterPool.length];
       votes.push({ id: newId('vote'), user_id: voter.id, recipe_id: recipeId, device_id: voter.device_id, created_at: NOW });
       vi++;
     }
@@ -370,15 +392,18 @@ export function buildSeed(): DbState {
     },
   ];
 
+  const cert = (badge_id: string, user_id: string, code: string) =>
+    signToken({ kind: 'verifiable_certificate', badge_id, user_id, code });
+
   const badges: DbState['badges'] = [
-    { id: 'b_1', user_id: 'u_votante', type: 'badge', code: 'VOTANTE_ATTIVO', label: 'Votante Attivo', metadata_json: {}, verification_hash: 'a1b2c3', issued_at: NOW },
-    { id: 'b_2', user_id: 'u_ambasciatore', type: 'badge', code: 'AMBASCIATORE_GUSTO', label: 'Ambasciatore del Gusto', metadata_json: { direct: 5 }, verification_hash: 'd4e5f6', issued_at: NOW },
-    { id: 'b_3', user_id: 'u_mecenate', type: 'badge', code: 'MECENATE_TERRITORIO', label: 'Mecenate del Territorio', metadata_json: { direct: 10 }, verification_hash: 'g7h8i9', issued_at: NOW },
-    { id: 'b_4', user_id: 'u_carismatico', type: 'badge', code: 'CARISMATICO_GUSTO', label: 'Carismatico del Gusto', metadata_json: { depth2: 3, vip: true }, verification_hash: 'j0k1l2', issued_at: NOW },
-    { id: 'b_5', user_id: 'u_carismatico', type: 'impact_distinction', code: 'TALENT_SCOUT', label: 'Scopritore di Talenti', metadata_json: { vip_user_id: 'u_opinion' }, verification_hash: 'm3n4o5', issued_at: NOW },
-    { id: 'b_6', user_id: 'u_carismatico', type: 'impact_distinction', code: 'EFFETTO_DOMINO', label: 'Effetto Domino', metadata_json: { depth2: 3 }, verification_hash: 'p6q7r8', issued_at: NOW },
-    { id: 'b_7', user_id: 'u_chef', type: 'badge', code: 'COMMUNITY_CHEF', label: 'Community Chef', metadata_json: { variations: 2 }, verification_hash: 's9t0u1', issued_at: NOW },
-    { id: 'b_8', user_id: 'u_chef', type: 'verifiable_certificate', code: 'CERT_CHEF_001', label: 'Certificato Community Chef', metadata_json: { variations: 2, adopted: 1 }, verification_hash: 'v2w3x4', issued_at: NOW },
+    { id: 'b_1', user_id: 'u_votante', type: 'badge', code: 'VOTANTE_ATTIVO', label: 'Votante Attivo', metadata_json: {}, verification_hash: cert('b_1', 'u_votante', 'VOTANTE_ATTIVO'), issued_at: NOW },
+    { id: 'b_2', user_id: 'u_ambasciatore', type: 'badge', code: 'AMBASCIATORE_GUSTO', label: 'Ambasciatore del Gusto', metadata_json: { direct: 5 }, verification_hash: cert('b_2', 'u_ambasciatore', 'AMBASCIATORE_GUSTO'), issued_at: NOW },
+    { id: 'b_3', user_id: 'u_mecenate', type: 'badge', code: 'MECENATE_TERRITORIO', label: 'Mecenate del Territorio', metadata_json: { direct: 10 }, verification_hash: cert('b_3', 'u_mecenate', 'MECENATE_TERRITORIO'), issued_at: NOW },
+    { id: 'b_4', user_id: 'u_carismatico', type: 'badge', code: 'CARISMATICO_GUSTO', label: 'Carismatico del Gusto', metadata_json: { depth2: 3, vip: true }, verification_hash: cert('b_4', 'u_carismatico', 'CARISMATICO_GUSTO'), issued_at: NOW },
+    { id: 'b_5', user_id: 'u_carismatico', type: 'impact_distinction', code: 'TALENT_SCOUT', label: 'Scopritore di Talenti', metadata_json: { vip_user_id: 'u_opinion' }, verification_hash: cert('b_5', 'u_carismatico', 'TALENT_SCOUT'), issued_at: NOW },
+    { id: 'b_6', user_id: 'u_carismatico', type: 'impact_distinction', code: 'EFFETTO_DOMINO', label: 'Effetto Domino', metadata_json: { depth2: 3 }, verification_hash: cert('b_6', 'u_carismatico', 'EFFETTO_DOMINO'), issued_at: NOW },
+    { id: 'b_7', user_id: 'u_chef', type: 'badge', code: 'COMMUNITY_CHEF', label: 'Community Chef', metadata_json: { variations: 2 }, verification_hash: cert('b_7', 'u_chef', 'COMMUNITY_CHEF'), issued_at: NOW },
+    { id: 'b_8', user_id: 'u_chef', type: 'verifiable_certificate', code: 'CERT_CHEF_001', label: 'Certificato Community Chef', metadata_json: { variations: 2, adopted: 1 }, verification_hash: cert('b_8', 'u_chef', 'CERT_CHEF_001'), issued_at: NOW },
   ];
 
   const experiences: DbState['experiences'] = [
@@ -421,6 +446,7 @@ export function buildSeed(): DbState {
   if (rMac) rMac.fuori_menu = ['Variante plant-based: ragù di funghi porcini e lenticchie'];
 
   return {
+    schema_version: SCHEMA_VERSION,
     users: allUsers,
     venues,
     recipes,

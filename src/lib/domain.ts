@@ -234,3 +234,172 @@ export function kFactor(validatedReferrals: number, activeUsers: number): number
   if (activeUsers === 0) return 0;
   return Math.round((validatedReferrals / activeUsers) * 100) / 100;
 }
+
+// ── Tracciabilità del grafo: albero, uplink, KPI, certificati ────────────────
+
+export interface ReferralTreeNode {
+  edgeId: string;
+  user_id: string;
+  name: string;
+  role: User['role'];
+  depth: 1 | 2;
+  status: 'pending' | 'validated';
+  invited_role: User['role'] | null;
+  impact_weight: number;
+  created_at: string;
+  validated_at: string | null;
+  validation_source: 'vote' | 'ugc' | 'vip_invite' | null;
+  children: ReferralTreeNode[];
+}
+
+function nodeFromEdge(
+  edge: ReferralEdge,
+  usersById: Map<string, User>,
+): ReferralTreeNode {
+  const u = usersById.get(edge.referred_id);
+  return {
+    edgeId: edge.id,
+    user_id: edge.referred_id,
+    name: u?.name ?? 'Utente',
+    role: u?.role ?? 'user',
+    depth: edge.depth_level,
+    status: edge.status,
+    invited_role: edge.invited_role,
+    impact_weight: edge.impact_weight,
+    created_at: edge.created_at,
+    validated_at: edge.validated_at,
+    validation_source: edge.validation_source,
+    children: [],
+  };
+}
+
+/** Albero di propagazione dell'utente: invitati di 1° livello con i loro 2° livello. */
+export function buildReferralTree(
+  userId: string,
+  edges: ReferralEdge[],
+  usersById: Map<string, User>,
+): ReferralTreeNode[] {
+  const level1 = edges
+    .filter((e) => e.referrer_id === userId)
+    .map((e) => nodeFromEdge(e, usersById))
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+
+  for (const node of level1) {
+    node.children = edges
+      .filter((e) => e.referrer_id === node.user_id)
+      .map((e) => nodeFromEdge(e, usersById))
+      .filter((child) => child.user_id !== userId)
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+  }
+  return level1;
+}
+
+/** Chi ha invitato questo utente (catena di attribuzione a monte). */
+export function findUpline(
+  userId: string,
+  edges: ReferralEdge[],
+  usersById: Map<string, User>,
+): { edge: ReferralEdge; referrer: User | null } | null {
+  const edge = edges.find((e) => e.referred_id === userId);
+  if (!edge) return null;
+  return { edge, referrer: usersById.get(edge.referrer_id) ?? null };
+}
+
+export interface ReferralKpis {
+  invitesSent: number;
+  invitesValidated: number;
+  invitesPending: number;
+  conversionRate: number; // 0–1
+  impactWeight: number; // Σ impact_weight della rete
+  depth2Validated: number;
+  xpFromReferral: number;
+}
+
+export function referralKpis(userId: string, edges: ReferralEdge[]): ReferralKpis {
+  const mine = edges.filter((e) => e.referrer_id === userId);
+  const validated = mine.filter((e) => e.status === 'validated');
+  const validatedIds = new Set(validated.map((e) => e.referred_id));
+  const cascade = edges.filter(
+    (e) => e.depth_level === 2 && validatedIds.has(e.referrer_id) && e.status === 'validated',
+  );
+  const sent = mine.length;
+  return {
+    invitesSent: sent,
+    invitesValidated: validated.length,
+    invitesPending: sent - validated.length,
+    conversionRate: sent === 0 ? 0 : validated.length / sent,
+    // Impatto = inviti diretti validati (peso 1) + propagazione di 2° livello (peso 0,5)
+    impactWeight: Number(
+      [...validated, ...cascade].reduce((sum, e) => sum + e.impact_weight, 0).toFixed(2),
+    ),
+    depth2Validated: cascade.length,
+    xpFromReferral: validated.length * 40,
+  };
+}
+
+/** Certificato verificabile: il token contiene badge, titolare e codice (§4.2). */
+export interface CertificatePayload {
+  badge_id: string;
+  user_id: string;
+  code: string;
+  kind: string;
+}
+
+export function verifyCertificate(token: string): CertificatePayload | null {
+  const payload = verifyToken<CertificatePayload & Record<string, unknown>>(token);
+  if (!payload || payload.kind !== 'verifiable_certificate') return null;
+  if (!payload.badge_id || !payload.user_id || !payload.code) return null;
+  return payload;
+}
+
+/** Avanzamento verso i 4 traguardi (§4.1), usato dal tracker e dal referral hub. */
+export interface TierProgress {
+  tier: Tier;
+  label: string;
+  current: number;
+  target: number;
+  unit: string;
+  unlocked: boolean;
+  hint: string;
+}
+
+export function tierProgress(stats: ReferralStats, hasVote: boolean): TierProgress[] {
+  return [
+    {
+      tier: 'active_voter',
+      label: 'Votante Attivo',
+      current: hasVote ? 1 : 0,
+      target: 1,
+      unit: 'voto validato',
+      unlocked: hasVote,
+      hint: 'Medaglia digitale di partecipazione e link referral personale',
+    },
+    {
+      tier: 'taste_ambassador',
+      label: 'Ambasciatore del Gusto',
+      current: Math.min(stats.directValidated, 5),
+      target: 5,
+      unit: 'amici validati',
+      unlocked: stats.directValidated >= 5,
+      hint: 'Voucher sconto 20% (QR monouso)',
+    },
+    {
+      tier: 'territory_patron',
+      label: 'Mecenate del Territorio',
+      current: Math.min(stats.directValidated, 10),
+      target: 10,
+      unit: 'amici validati',
+      unlocked: stats.directValidated >= 10,
+      hint: 'Voucher pernottamento gratuito (1 notte x 2)',
+    },
+    {
+      tier: 'charismatic_taste',
+      label: 'Carismatico del Gusto',
+      current: Math.min(stats.depth2Validated + (stats.vipInNetwork ? 3 : 0), 3),
+      target: 3,
+      unit: 'impatto qualitativo',
+      unlocked: stats.depth2Validated >= 3 || stats.vipInNetwork,
+      hint: '3 referral di 2° livello oppure 1 Opinion Leader / Chef pro / critico in rete',
+    },
+  ];
+}

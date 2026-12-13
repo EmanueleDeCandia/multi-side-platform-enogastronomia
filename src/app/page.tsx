@@ -53,8 +53,8 @@ export default function HomePage() {
             <Link className="btn" href="/iscriviti">
               Registrati gratis
             </Link>
-            <Link className="btn yellow" href="/#ingredienti">
-              Esplora gli ingredienti nel tempo
+            <Link className="btn yellow" href="/referral">
+              Invita amici e sblocca premi
             </Link>
           </div>
         </div>

@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbState } from './types';
-import { buildSeed } from './seed';
+import { buildSeed, SCHEMA_VERSION } from './seed';
 
 const DB_PATH = join(process.cwd(), 'data', 'db.json');
 
@@ -14,7 +14,14 @@ function load(): DbState {
     if (existsSync(DB_PATH)) {
       const raw = readFileSync(DB_PATH, 'utf8');
       const parsed = JSON.parse(raw) as DbState;
-      if (parsed && Array.isArray(parsed.recipes) && parsed.recipes.length > 0) return parsed;
+      if (
+        parsed &&
+        parsed.schema_version === SCHEMA_VERSION &&
+        Array.isArray(parsed.recipes) &&
+        parsed.recipes.length > 0
+      ) {
+        return parsed;
+      }
     }
   } catch {
     // fallback al seed

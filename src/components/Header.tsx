@@ -52,6 +52,7 @@ export default function Header() {
           <Link href="/#ingredienti">Ingredienti nel Tempo</Link>
           <Link href="/#classifica">Classifica</Link>
           <Link href="/#esperienze">Esperienze</Link>
+          <Link href="/referral">Referral</Link>
           <Link href="/stampa">Stampa &amp; Pro</Link>
           <Link href="/dashboard">Dashboard Strutture</Link>
           <Link href="/lab">Lab</Link>

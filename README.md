@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 19 test (dominio + client) con node:test + tsx
+npm test           # 34 test (dominio, referral, client) con node:test + tsx
 npm run typecheck
 npm run build
 ```
@@ -26,6 +26,8 @@ npm run build
 | Votanti / Community Chef | `/`, `/ricetta/[id]`, `/iscriviti`, `/profilo` | Voto, variante Re-Cook, tracker referral, badge, voucher QR, status Community Chef |
 | Opinion leader / stampa / chef pro | `/stampa` | Accreditamento, scheda tecnica ponderata, press kit dinamico, prenotazione tavola stampa, accettazione invito VIP |
 | Organizzatori / territorio | `/`, `/lab` | Esperienze turistiche (5 categorie), feature flag A/B, metriche virali e di redemption |
+| Referral marketing | `/referral`, `/invito/[code]`, `/verifica/[hash]` | Hub referral con link + QR, albero invitati L1/L2, uplink, audit trail, Hall of Fame e certificati verificabili |
+| Scansione on-premise | `/t/[token]`, `/v/[token]` | I QR contengono un URL: voto dal tavolo e riscatto voucher atomico dal lato struttura |
 
 ## Modello di dominio
 
@@ -59,6 +61,7 @@ GET  /api/leaderboard               GET  /api/stats
 GET  /api/lab/flags                 POST /api/lab/flags
 POST /api/lab/survey                GET  /api/venues/[id]/analytics
 POST /api/venues/[id]/qr
+GET  /api/referral/me               GET  /api/referral/leaderboard
 ```
 
 ## Dati seed

@@ -8,8 +8,20 @@ import QrCode from '@/components/QrCode';
 import { TIER_LABELS } from '@/lib/labels';
 import type { Tier } from '@/lib/types';
 
+interface MyVariation {
+  id: string;
+  title: string;
+  base_recipe_id: string;
+  likes: number;
+  adopted_by_venue: boolean;
+  created_at: string;
+  author: { id: string; name: string } | null;
+  base: { id: string; title: string } | null;
+}
+
 interface ProfileData {
-  user: { name: string; email: string; role: string; status_tier: Tier | null; xp_points: number; referral_code: string };
+  user: { id: string; name: string; email: string; role: string; status_tier: Tier | null; xp_points: number; referral_code: string };
+  upline: { referrer: { name: string; role: string; status_tier: Tier | null } | null; edge: { status: string; created_at: string; validated_at: string | null } } | null;
   stats: { directValidated: number; depth2Validated: number; vipInNetwork: boolean; totalValidated: number };
   direct: Array<{ status: string; referred: { name: string; role: string } | null }>;
   depth2: Array<{ status: string; referred: { name: string; role: string } | null }>;
@@ -19,12 +31,16 @@ interface ProfileData {
 
 export default function ProfilePage() {
   const [data, setData] = useState<ProfileData | null>(null);
+  const [variations, setVariations] = useState<MyVariation[]>([]);
   const [error, setError] = useState('');
 
   useEffect(() => {
     api<ProfileData>('/api/referral/me')
       .then(setData)
       .catch((e: Error) => setError(e.message));
+    api<{ variations: MyVariation[] }>('/api/ugc')
+      .then((d) => setVariations(d.variations))
+      .catch(() => {});
   }, []);
 
   if (error) {
@@ -89,6 +105,37 @@ export default function ProfilePage() {
             </div>
 
             <div className="panel">
+              <div className="panel-head"><h3>Ricettario personale (Re-Cook)</h3></div>
+              <div className="panel-body">
+                {variations.filter((v) => v.author?.id === user.id).length === 0 ? (
+                  <div className="empty">
+                    Nessuna variante pubblicata: scegli una ricetta e reinterpretala in «Crea la tua variante»
+                  </div>
+                ) : (
+                  variations
+                    .filter((v) => v.author?.id === user.id)
+                    .map((v) => (
+                      <div className="cert-row" key={v.id}>
+                        <div style={{ flex: 1, minWidth: 180 }}>
+                          <b>{v.title}</b>
+                          <div className="t-meta">
+                            da «{v.base?.title ?? v.base_recipe_id}» · {v.likes} apprezzamenti ·{' '}
+                            {new Date(v.created_at).toLocaleDateString('it-IT')}
+                          </div>
+                        </div>
+                        {v.adopted_by_venue ? <span className="adopted-tag">Fuori-menu adottato</span> : null}
+                        <Link className="btn small" href={`/ricetta/${v.base_recipe_id}`}>Apri</Link>
+                      </div>
+                    ))
+                )}
+                <p style={{ fontSize: 12, fontWeight: 700, marginTop: 12 }}>
+                  Con 2 varianti pubbliche diventi <b>Community Chef</b>: il tuo ricettario è
+                  pubblico e i ristoratori possono adottare le tue creazioni come fuori-menu.
+                </p>
+              </div>
+            </div>
+
+            <div className="panel">
               <div className="panel-head"><h3>Portafoglio voucher QR</h3></div>
               <div className="panel-body">
                 {vouchers.length === 0 ? (
@@ -105,7 +152,9 @@ export default function ProfilePage() {
                         </div>
                         <div className="mono" style={{ marginTop: 6 }}>{v.qr_token.slice(0, 40)}…</div>
                       </div>
-                      {v.status === 'issued' ? <QrCode value={v.qr_token} size={96} label="Mostra in cassa" /> : null}
+                      {v.status === 'issued' ? (
+                        <QrCode value={`/v/${encodeURIComponent(v.qr_token)}`} size={96} label="Mostra in cassa" />
+                      ) : null}
                     </div>
                   ))
                 )}
@@ -150,6 +199,23 @@ export default function ProfilePage() {
 
           <div>
             <ReferralTracker />
+            <div className="panel" style={{ marginTop: 22 }}>
+              <div className="panel-head"><h3>Catena di attribuzione</h3></div>
+              <div className="panel-body">
+                {data.upline ? (
+                  <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>
+                    Sei entrato grazie a <b>{data.upline.referrer?.name ?? 'un utente'}</b> ·
+                    invito {data.upline.edge.status === 'validated' ? 'validato' : 'in attesa'}
+                    {' '}del {new Date(data.upline.edge.created_at).toLocaleDateString('it-IT')}
+                  </p>
+                ) : (
+                  <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>Ingresso spontaneo, nessun referrer.</p>
+                )}
+                <Link className="btn small primary" href="/referral" style={{ marginTop: 12 }}>
+                  Apri referral hub
+                </Link>
+              </div>
+            </div>
             <div className="panel" style={{ marginTop: 22 }}>
               <div className="panel-head"><h3>Azioni rapide</h3></div>
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

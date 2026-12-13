@@ -1,0 +1,182 @@
+# Stato di implementazione — Marche in Tavola
+
+Verifica puntuale della SKILL `system_instruction_e_agent_skill_piattaforma_concorsi_enogastronomici_marche.md`
+eseguita sul codice attuale (commit di questa sessione), con correzione dei
+gap trovati su **referral marketing** e **tracciabilità invitanti/invitati**.
+
+Legenda: **I** = implementato e verificato · **P** = parziale (funziona, manca una parte della specifica) · **M** = mancante.
+
+**Sintesi**: 51 requisiti verificati → 35 implementati (69%), 13 parziali (25%), 3 mancanti (6%).
+Avanzamento ponderato (parziali al 50%): **81%**. Le 3 lacune residue sono concentrate
+in: Sfide di Variazione B2B, showcooking/giurie popolari, itinerari generati dinamicamente.
+
+---
+
+## 1. Referral marketing e tracciabilità — perché "non si trovava" e cosa è stato aggiunto
+
+Il motore di dominio c'era (grafo, tier, token, voucher), ma **non aveva una
+superficie navigabile**: nessuna voce di menu, nessuna pagina dedicata, nessuna
+vista dell'albero degli invitati, nessun uplink ("da chi sono stato invitato") e
+nessun certificato realmente verificabile (le hash erano stringhe tronche finte).
+
+### Correzioni applicate
+
+| Gap | Correzione | Dove |
+| --- | --- | --- |
+| Nessuna voce di navigazione | Voce **Referral** nell'header + CTA in hero e nel post-voto | `src/components/Header.tsx`, `src/app/page.tsx`, `src/components/VotePanel.tsx` |
+| Nessuna pagina referral | Hub completo: link, QR, share (WhatsApp/Telegram/email), scaletta premi, KPI, albero, audit trail, Hall of Fame, voucher, certificati | `src/app/referral/page.tsx` |
+| Nessun uplink | `upline` con referrer, token, stato e date; card "Da chi sei stato invitato" | `src/lib/domain.ts` (`findUpline`), `src/app/api/referral/me/route.ts` |
+| Grafo non ispezionabile | `buildReferralTree` (L1 + propagazione L2) e vista ad albero con stato per nodo | `src/lib/domain.ts`, `/referral` |
+| Nessun audit trail | `validated_at` + `validation_source` (`vote`/`ugc`/`vip_invite`) su ogni edge, tabella di audit con token | `src/lib/types.ts`, `markReferralValidated` in `src/lib/service.ts` |
+| Nessuna classifica | Hall of Fame ordinata per impatto (10 pt/diretto, 15 pt/2° livello, 25 pt/VIP) | `referralLeaderboard`, `/api/referral/leaderboard` |
+| Link referral senza landing/OG | Pagina `/invito/[code]` con OpenGraph dinamico e codice precompilato | `src/app/invito/[code]/page.tsx` |
+| Certificati non verificabili | Token HMAC completo nel badge + pagina pubblica `/verifica/[hash]` con firma, titolare, impatto rete | `issueBadge`, `verifyCertificateRecord`, `src/app/verifica/[hash]/page.tsx` |
+| KPI referral assenti a livello utente | Inviti inviati/validati/pending, conversione, impatto, 2° livello, XP | `referralKpis` |
+| Voucher non legato alla struttura votata | Il bonus 20% viene emesso sulla struttura della ricetta votata (fallback circuito) | `issueVouchers` |
+| Seed incoerente | Invitati `pending` senza voti; edge con timestamp e sorgente; certificati firmati | `src/lib/seed.ts` (schema v2, reset automatico del DB) |
+
+### Come provarlo (live preview)
+
+- `/referral` → hub completo (utenti demo: **Luca Moretti**, **Sara Conti**, **Elena Vitale**).
+- `/invito/VOTANT` → landing dell'invito con OG.
+- `/verifica/<token del badge>` → certificato valido; token manomesso → rifiutato.
+- `/profilo` → badge, certificati, ricettario Community Chef, catena di attribuzione.
+- Dal menu "Utente demo" cambiare identità per vedere alberi diversi (Elena = 5 diretti + 3 di 2° livello + VIP).
+
+---
+
+## 2. Verifica requisito per requisito
+
+### §2 Ecosistema multi-versante
+| # | Requisito | Stato | Evidenza |
+| --- | --- | --- | --- |
+| 1 | Quattro lati orchestrati (ristruttori/hotel, community, stampa/pro, territorio) | **I** | `/dashboard`, `/referral`, `/stampa`, `/lab`, esperienze in home |
+
+### §3 Motore B2B
+| # | Requisito | Stato | Evidenza / nota |
+| --- | --- | --- | --- |
+| 2 | Composer ricetta + filiera ingredienti (form strutturato B2B) | **P** | La dashboard pubblica solo titolo/storia in Menu Lab; la mappatura ingredienti→produttori esiste nel modello e nel seed, non ancora come form completo |
+| 3 | Modalità Menu Lab | **I** | `mode: menu_lab`, form in `/dashboard`, filtro nell'explorer |
+| 4 | Inviti VIP nominativi con attribution | **I** | `/api/invites/vip`, pannello dashboard, token firmato |
+| 5 | Degustazione tecnica + valutazione certificata dopo accettazione | **I** | `/api/invites/accept`, `/api/press/booking`, `/api/press/evaluate` |
+| 6 | QR on-premise (tavolo/camera) e ingresso nel funnel | **I** | Generazione in dashboard e scheda ricetta, **QR ora contiene un URL** `/t/<token>` con pagina di voto |
+| 7 | Sfide di Variazione lanciate dal ristoratore | **M** | Non implementate: il composer UGC non è agganciato a un brief/obiettivo della struttura |
+| 8 | Punteggio composto (voti + UGC + VIP + tecnica) | **I** | `recipeScores`, classifica in home, test dedicati |
+| 9 | Vetrina/badge vincitore e posizionamento prioritario | **P** | Leaderboard e visibility score presenti; manca la gestione editoriale della vetrina/newsletter |
+| 10 | Media amplification / press coverage | **P** | Press kit dinamico presente; manca l'invio/composizione dei comunicati |
+| 11 | Co-marketing turistico (pacchetti esperienziali) | **P** | Esperienze collegate alle ricette; manca il packaging per struttura |
+| 12 | Badge "Catalizzatore di Community" | **I** | `communityCatalysts`, esposto in analytics e mostrato in dashboard |
+
+### §4 Referral virale e loyalty
+| # | Requisito | Stato | Evidenza |
+| --- | --- | --- | --- |
+| 13 | L1 Votante Attivo: medaglia + link referral | **I** | `evaluateTier`, badge, `/referral` |
+| 14 | L2 Ambasciatore: voucher 20% QR monouso | **I** | `vouchersForTier`, riscatto atomico |
+| 15 | L3 Mecenate: pernottamento gratuito | **I** | idem |
+| 16 | L4 Carismatico: 2° livello ≥3 **oppure** VIP/Chef in rete | **I** | `computeReferralStats` + `evaluateTier`, test |
+| 17 | Privilegi L4 (moltiplicatore XP, degustazioni, eventi, Hall of Fame) | **P** | Hall of Fame e XP tracciati; manca l'enforcement dei benefit (accrediti evento) |
+| 18 | Badge dinamici di ruolo | **I** | `issueBadge` per ogni tier |
+| 19 | Talent Scout | **I** | Badge emesso a VIP in rete |
+| 20 | Effetto Domino | **I** | Badge a ≥3 referral di 2° livello |
+| 21 | Passaporto delle 5 Province | **I** | Calcolato sui voti per provincia |
+| 22 | Certificati digitali verificabili e condivisibili | **I** | Token HMAC + `/verifica/[hash]` |
+| 23 | `referral_token` firmato per ogni invito | **I** | `signToken`, test su tutti gli edge |
+| 24 | Validazione solo dopo registrazione + voto/UGC | **I** | `markReferralValidated` con sorgente; unica eccezione documentata: accettazione di invito VIP nominativo (partecipazione attiva) |
+| 25 | Anti-sybil: rate limiting, unicità IP, blocco auto-referral | **P** | Auto-referral bloccato e max 3 account/dispositivo; mancano rate limiting e verifica IP/OTP reale |
+| 26 | Audit trail completo sull'albero | **I** | `validated_at`, `validation_source`, token, uplink, tabella di audit |
+
+### §5 UGC / Community Chef
+| # | Requisito | Stato | Evidenza |
+| --- | --- | --- | --- |
+| 27 | Variazione di ingredienti e metodi culinari | **I** | Composer con ingredienti precaricati e tecniche selezionabili |
+| 28 | Scheda tecnica con diff esplicito | **I** | Vista originale vs variante, evidenza dei nuovi ingredienti |
+| 29 | Upload foto/video | **P** | Campo media URL multipli con anteprima link; manca lo storage S3-compatibile con upload |
+| 30 | Note sensoriali + ingredienti locali | **I** | Campo note + mappatura produttore/provincia |
+| 31 | Status Community Chef | **I** | Al raggiungimento di 2 varianti, badge dedicato |
+| 32 | Profilo ricettario pubblico | **P** | Ricettario visibile nel proprio profilo; manca la pagina pubblica per terzi |
+| 33 | Co-branding fuori-menu con menzione autore | **P** | Adozione tracciata e tag; manca la menzione nominativa nella scheda pubblica della struttura |
+| 34 | Showcooking e giurie popolari qualificate | **M** | Non implementato (solo prenotazione evento) |
+
+### §6 Stampa, opinion leader, chef pro
+| # | Requisito | Stato | Evidenza |
+| --- | --- | --- | --- |
+| 35 | Accreditamento verificato | **I** | `/stampa`, `/api/press/accredit` |
+| 36 | Doppia origine (spontanea / invito) | **I** | Registrazione libera o token invito VIP |
+| 37 | Scheda tecnica ponderata (25/25/20/15/15) | **I** | `weightedTechnicalScore` + slider in `/stampa` |
+| 38 | Press kit dinamici | **P** | Dossier JSON con filiera ed engagement; manca l'export scaricabile (PDF/ZIP) |
+| 39 | Prenotazione tavole stampa | **I** | `/api/press/booking` |
+
+### §7 Funnel turistico
+| # | Requisito | Stato | Evidenza |
+| --- | --- | --- | --- |
+| 40 | 5 categorie di esperienze | **I** | `exp_1…exp_5` in seed, sezione home |
+| 41 | Riscatto voucher sulle esperienze | **P** | Voucher emessi e riscattabili in struttura; manca l'applicazione al checkout esperienza |
+| 42 | Itinerari generati dalle ricette votate | **M** | Non implementato (esiste l'esperienza categoria 4 statica) |
+
+### §8 Laboratorio Lean Startup
+| # | Requisito | Stato | Evidenza |
+| --- | --- | --- | --- |
+| 43 | Feature flag e A/B testing | **P** | Flag con variante A/B e pannello; mancano assegnazione per utente e metriche per variante |
+| 44 | Menu Lab come test di mercato | **I** | Creazione ricette sperimentali + analytics |
+| 45 | Micro-survey post-voto | **I** | 1 clic dopo il voto |
+| 46 | Micro-survey post-prenotazione | **I** | Provenienza + propensione di spesa (aggiunta in questa iterazione) |
+| 47 | Dashboard analytics azionabili | **I** | Voti, UGC, adozioni, media tecnica, K-factor, survey, badge catalizzatore |
+
+### §9–§12 Patrimonio, architettura, UI, protocollo
+| # | Requisito | Stato | Evidenza |
+| --- | --- | --- | --- |
+| 48 | 12 ricette identitarie su 5 province + seed completo | **I** | `src/lib/seed.ts` |
+| 49 | Stack con PostgreSQL + Redis (CTE ricorsive, cache, rate limit) | **P** | Next.js/TS/zod/QR sì; persistenza JSON (Postgres/Redis non disponibili nell'harness) |
+| 50 | Architettura funzionale delle 5 schermate | **I** | Scheda ricetta, tracker post-voto, composer UGC, dashboard strutture, profilo |
+| 51 | Test suite sui 4 requisiti §12.5 | **I** | 34 test (referral 2 livelli + VIP, punteggio composto, UGC+adozione, riscatto atomico) |
+
+---
+
+## 3. Test automatici
+
+`npm test` → **34/34 verdi**, `npm run build` e `npm run typecheck` puliti.
+
+| Area | Test |
+| --- | --- |
+| Referral L1–L4 | propagazione, tier, sblocco VIP, pending → validated, idempotenza del peso |
+| Tracciabilità | albero L1/L2, uplink, KPI e conversione, token su ogni edge, audit `validated_at`/`source` |
+| Certificati | token valido, token manomesso, token di tipo diverso rifiutato |
+| Punteggio composto | formula e confronto tra ricette |
+| UGC | creazione, diff, adozione fuori-menu, Community Chef |
+| Voucher | riscatto atomico, doppio uso, token manomesso, voucher di circuito, struttura votata |
+| Anti-frode | voto unico, auto-referral, max 3 account per dispositivo |
+| Client | storage bloccato nell'iframe, retry su 401, propagazione errori |
+
+---
+
+## 4. Lacune residue e proposta
+
+| Priorità | Lacuna | Sforzo | Proposta |
+| --- | --- | --- | --- |
+| Alta | **Sfide di Variazione** (brief per ricetta lanciato dalla struttura) | ~1 iterazione | Modello `VariationChallenge` + creazione in dashboard + banner in scheda ricetta + filtro UGC per sfida |
+| Alta | **Composer ricetta B2B completo** (ingredienti → produttore, tecniche, allergeni) | ~1 iterazione | Form strutturato con righe ingrediente e catalogo produttori |
+| Media | **Upload file** foto/video con storage S3-compatibile | dipende dall'harness | Oggi media URL; predisposto il campo `media_urls` |
+| Media | **Itinerari dinamici** dalle ricette votate | ~0,5 iterazione | Endpoint che ordina tappe per provincia votata e collega le esperienze |
+| Media | **Press kit scaricabile** (PDF/ZIP) | ~0,5 iterazione | Generazione dossier con HTML→PDF o archivio |
+| Bassa | Enforcement privilegi L4 (accrediti evento, priorità degustazioni) | ~0,5 iterazione | Flag su prenotazioni/booking |
+| Bassa | Rate limiting e verifica IP/OTP reale | dipende dall'infra | Middleware + Redis in produzione |
+| Bassa | A/B con assegnazione e metriche per variante | ~1 iterazione | Bucket utente persistito + aggregazione eventi |
+
+---
+
+## 5. Struttura tecnica rilevante
+
+```
+src/lib/domain.ts      token HMAC, statistica referral, tier, albero, uplink, KPI, certificati, punteggi
+src/lib/service.ts     validazione tracciata, voucher/struttura, grafo, leaderboard, verifica certificati, catalizzatore
+src/lib/seed.ts        SCHEMA_VERSION, 12 ricette, grafo con pending/validated, certificati firmati
+src/app/referral       hub referral (link, QR, albero, audit, Hall of Fame, certificati)
+src/app/invito/[code]  landing invito con OpenGraph
+src/app/verifica/[hash] verifica pubblica certificato
+src/app/t/[token]      scansione QR tavolo → voto
+src/app/v/[token]      scansione QR voucher → riscatto atomico
+tests/                 34 test (domain, referral, client)
+```
+
+Persistenza: `data/db.json` con `schema_version` (reset automatico al cambio schema);
+in produzione il layer è sostituibile con PostgreSQL + Redis come da §10.1.

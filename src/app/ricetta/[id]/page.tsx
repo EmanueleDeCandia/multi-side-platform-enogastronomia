@@ -130,7 +130,16 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
                             <p style={{ fontSize: 12, fontWeight: 700, marginTop: 8 }}>Tecniche: {u.modified_techniques.join(', ')}</p>
                           </div>
                         </div>
-                        {u.tasting_notes ? <p style={{ fontSize: 13, fontWeight: 600, margin: 0 }}>{u.tasting_notes}</p> : null}
+                        {u.tasting_notes ? <p style={{ fontSize: 13, fontWeight: 600, margin: '0 0 8px' }}>{u.tasting_notes}</p> : null}
+                        {u.media_urls.length > 0 ? (
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            {u.media_urls.map((m, i) => (
+                              <a key={`${m}-${i}`} href={m} target="_blank" rel="noreferrer" className="mode-tag" style={{ background: 'var(--paper-2)' }}>
+                                Media {i + 1}
+                              </a>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })
@@ -205,7 +214,7 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
                 <h3>Vota dal tavolo</h3>
               </div>
               <div className="panel-body" style={{ textAlign: 'center' }}>
-                <QrCode value={qrToken} size={150} label="QR tavolo — vota questa ricetta" />
+                <QrCode value={`/t/${encodeURIComponent(qrToken)}`} size={150} label="QR tavolo — vota questa ricetta" />
                 <p style={{ fontSize: 12, fontWeight: 600, marginTop: 10 }}>
                   I clienti in struttura scansionano, votano ed entrano nel funnel referral.
                 </p>
