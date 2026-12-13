@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 69 test (dominio, referral, sfide, composer, itinerari, accrediti, client)
+npm test           # 77 test (dominio, referral, sfide, composer, itinerari, accrediti, client)
 npm run typecheck
 npm run build
 ```
@@ -28,7 +28,7 @@ npm run build
 | Organizzatori / territorio | `/`, `/itinerario`, `/lab` | Esperienze turistiche (5 categorie), itinerario dinamico dalle ricette votate, feature flag A/B, metriche virali e di redemption |
 | Referral marketing | `/referral`, `/invito/[code]`, `/verifica/[hash]` | Hub referral con link + QR, albero invitati L1/L2, uplink, audit trail, Hall of Fame e certificati verificabili |
 | Scansione on-premise | `/t/[token]`, `/v/[token]` | I QR contengono un URL: voto dal tavolo e riscatto voucher atomico dal lato struttura |
-| Accrediti evento | `/accredito/[token]`, `/dashboard`, `/profilo` | L'accredito nasce dalla prenotazione dell'evento; il QR apre la conferma della presenza, il check-in si registra in dashboard |
+| QR di presenza | `/accredito/[token]`, `/dashboard`, `/profilo` | Ogni prenotazione emette un QR: conferma la presenza, consente il pagamento alla presenza e il check-in in dashboard |
 
 ## Modello di dominio
 
@@ -65,20 +65,31 @@ POST /api/venues/[id]/qr
 GET  /api/referral/me               GET  /api/referral/leaderboard
 GET  /api/itinerary                 POST /api/recipes (composer B2B completo)
 POST /api/experiences/[id]/book     GET  /api/accreditations
-POST /api/accreditations/confirm    POST /api/accreditations/[id]/checkin
+POST /api/accreditations/confirm    POST /api/accreditations/pay
+POST /api/accreditations/[id]/checkin
 GET  /api/venues/[id]/accreditations
 GET  /api/press/kit/[recipeId]?format=md
 GET  /api/challenges                POST /api/challenges
 POST /api/challenges/[id]/close
 ```
 
-### Accrediti evento
+### Prenotazione, QR di presenza e pagamento
 
-Prenotare un evento dal vivo (categoria 5) è il presupposto dell'accredito: il booking
-registrato emette, per i profili idonei (Community Chef → showcooking, Carismatico →
-ospite VIP, Mecenate/stampa/chef pro → giuria popolare), un accredito con QR firmato.
-Il QR apre `/accredito/<token>`, dove il titolare conferma la presenza; l'organizzatore
-registra il check-in dal roster in dashboard.
+**Ogni utente prenota e riceve un QR**: la prenotazione è l'unico presupposto dell'ingresso
+e ogni booking — su tutte e 5 le categorie di esperienza — emette un QR firmato. Vale per
+chi ha raggiunto almeno un livello di premio (con **sconto 20%** applicato dal livello
+Ambasciatore del Gusto) e vale anche per i votanti e per i non votanti che prenotano
+un'esperienza locale.
+
+Il QR apre `/accredito/<token>`: qui si **conferma la presenza** (nominale e idempotente),
+si vede l'importo e si **paga alla presenza** per chi non ha saldato online, perché nella
+prenotazione non tutti pagano in anticipo. La pagina indirizza al proprio account e
+registra il saldo; l'organizzatore può incassare all'ingresso e registrare il check-in dal
+roster in dashboard, che è consentito solo a presenza confermata e pagamento registrato.
+
+Tipologie: `visitor` (ogni prenotazione), `showcooking` (Community Chef), `vip_guest`
+(Carismatico del Gusto), `popular_jury` (Mecenate, Opinion Leader, chef pro, critica) sui
+soli eventi dal vivo.
 
 ### Sfide di Variazione
 

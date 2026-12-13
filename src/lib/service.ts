@@ -9,6 +9,7 @@ import type {
   AccreditationType,
   EventAccreditation,
   ExperienceBooking,
+  PaymentMethod,
   Tier,
   TourismExperience,
   User,
@@ -33,6 +34,7 @@ import {
   signToken,
   TIER_BADGE_CODES,
   TIER_LABELS,
+  TIER_ORDER,
   tierProgress,
   verifyToken,
   vouchersForTier,
@@ -978,41 +980,65 @@ export function pressKitMarkdown(state: DbState, recipeId: string): string | nul
 // ── Accrediti evento: showcooking, giuria popolare, ospiti VIP (§5.2, §7) ───
 
 export const ACCREDITATION_LABELS: Record<AccreditationType, string> = {
+  visitor: 'Ingresso prenotato (QR di presenza)',
   showcooking: 'Showcooking con gli chef in gara',
   popular_jury: 'Giuria popolare qualificata',
   vip_guest: 'Ospite VIP / accredito evento',
 };
 
+/** Il primo livello di premio (Ambasciatore del Gusto) sblocca lo sconto 20%. */
+export function hasPrizeDiscount(user: User): boolean {
+  if (!user.status_tier) return false;
+  return TIER_ORDER.indexOf(user.status_tier) >= TIER_ORDER.indexOf('taste_ambassador');
+}
+
+export function bookingPrice(user: User, priceEur: number, seats: number) {
+  const base = Math.round(priceEur * seats * 100) / 100;
+  const discount = hasPrizeDiscount(user) ? Math.round(base * 0.2 * 100) / 100 : 0;
+  return { base, discount, amount: Math.round((base - discount) * 100) / 100 };
+}
+
 /**
- * Chi ha diritto all'accredito in base a ruolo e status raggiunto:
+ * Tipologia dell'accredito. Ogni prenotazione riceve un QR di presenza; i profili
+ * qualificati ottengono la tipologia d'onore sugli eventi dal vivo:
  *  - Community Chef → showcooking
  *  - Carismatico del Gusto → ospite VIP
- *  - Mecenate del Territorio, opinion leader, chef pro, critico → giuria popolare
+ *  - Mecenate, opinion leader, chef pro, critico → giuria popolare
+ *  - tutti gli altri (votanti, non votanti, ambasciatori) → visitor
  */
-export function accreditationTypeFor(user: User): AccreditationType | null {
-  if (user.role === 'community_chef') return 'showcooking';
-  if (user.role === 'opinion_leader' || user.role === 'pro_chef' || user.role === 'press_critic') {
-    return 'popular_jury';
+export function accreditationTypeFor(user: User, experience?: { category: number }): AccreditationType {
+  if (experience && experience.category === 5) {
+    if (user.role === 'community_chef') return 'showcooking';
+    if (user.role === 'opinion_leader' || user.role === 'pro_chef' || user.role === 'press_critic') {
+      return 'popular_jury';
+    }
+    if (user.status_tier === 'charismatic_taste') return 'vip_guest';
+    if (user.status_tier === 'territory_patron') return 'popular_jury';
   }
-  if (user.status_tier === 'charismatic_taste') return 'vip_guest';
-  if (user.status_tier === 'territory_patron') return 'popular_jury';
-  return null;
+  return 'visitor';
 }
 
 export interface BookingResult {
   ok: boolean;
   reason?: string;
   booking?: ExperienceBooking;
-  accreditation?: EventAccreditation | null;
-  eligibility?: AccreditationType | null;
+  accreditation?: EventAccreditation;
+  eligibility?: AccreditationType;
 }
 
 /**
- * Tutto nasce dalla prenotazione: il booking viene registrato e, se l'utente è
- * idoneo e l'esperienza è un evento dal vivo (categoria 5), emette l'accredito
- * con QR community che apre il link di conferma della presenza.
+ * Ogni prenotazione emette un accredito con QR community: il QR apre il link di
+ * conferma della presenza e porta al proprio account, dove chi non ha pagato
+ * online salda alla presenza. Il QR è quindi il lasciapassare di ogni utente,
+ * non solo dei profili d'onore.
  */
-export function bookExperience(state: DbState, user: User, experienceId: string, seats = 1): BookingResult {
+export function bookExperience(
+  state: DbState,
+  user: User,
+  experienceId: string,
+  seats = 1,
+  paymentMethod: PaymentMethod = 'onsite',
+): BookingResult {
   const exp = state.experiences.find((e) => e.id === experienceId);
   if (!exp) return { ok: false, reason: 'esperienza non trovata' };
   if (exp.booked + seats > exp.capacity) return { ok: false, reason: 'posti esauriti' };
@@ -1033,27 +1059,34 @@ export function bookExperience(state: DbState, user: User, experienceId: string,
   exp.booked += seats;
   user.xp_points += xpForAction('booking');
 
-  // L'accredito è un diritto che si materializza solo con la prenotazione.
-  const eligibility = accreditationTypeFor(user);
-  let accreditation: EventAccreditation | null = null;
-  if (eligibility && exp.category === 5) {
-    const id = newId('acc');
-    accreditation = {
-      id,
-      user_id: user.id,
-      experience_id: exp.id,
-      booking_id: booking.id,
-      type: eligibility,
-      status: 'issued',
-      qr_token: signToken({ kind: 'event_accreditation', accreditation_id: id }),
-      created_at: new Date().toISOString(),
-      confirmed_at: null,
-    };
-    state.accreditations.push(accreditation);
-  }
+  // Sempre: la prenotazione emette il QR di presenza. Il livello di premio
+  // raggiunto (dal 20% in su) applica lo sconto sull'importo dovuto.
+  const type = accreditationTypeFor(user, exp);
+  const price = bookingPrice(user, exp.price_eur, seats);
+  const paid = paymentMethod === 'online';
+  const now = new Date().toISOString();
+  const id = newId('acc');
+  const accreditation: EventAccreditation = {
+    id,
+    user_id: user.id,
+    experience_id: exp.id,
+    booking_id: booking.id,
+    type,
+    status: 'issued',
+    payment_method: paymentMethod,
+    payment_status: paid ? 'paid' : 'due',
+    price_eur: price.base,
+    discount_eur: price.discount,
+    amount_eur: price.amount,
+    qr_token: signToken({ kind: 'event_accreditation', accreditation_id: id }),
+    created_at: now,
+    confirmed_at: null,
+    paid_at: paid ? now : null,
+  };
+  state.accreditations.push(accreditation);
 
   persistSoon(state);
-  return { ok: true, booking, accreditation, eligibility };
+  return { ok: true, booking, accreditation, eligibility: type };
 }
 
 export interface AccreditationView {
@@ -1062,9 +1095,15 @@ export interface AccreditationView {
   experience_id: string;
   type: AccreditationType;
   status: 'issued' | 'confirmed' | 'checked_in';
+  payment_method: PaymentMethod;
+  payment_status: 'due' | 'paid';
+  price_eur: number;
+  discount_eur: number;
+  amount_eur: number;
   qr_token: string;
   created_at: string;
   confirmed_at: string | null;
+  paid_at: string | null;
   experience: TourismExperience | null;
   holder: { id: string; name: string; role: User['role'] } | null;
 }
@@ -1122,8 +1161,36 @@ export function confirmAccreditation(state: DbState, token: string, userId: stri
   return { ok: true as const, accreditation: findAccreditationByToken(state, token)!, already: false as const };
 }
 
-/** Check-in allo stand da parte dell'organizzatore (accredito già confermato). */
-export function checkInAccreditation(state: DbState, accreditationId: string, actorId: string) {
+/**
+ * Pagamento alla presenza: chi non ha saldato online apre dal QR il proprio
+ * account e completa qui il pagamento; l'importo resta visibile nel roster.
+ */
+export function payAccreditation(state: DbState, token: string, userId: string) {
+  const view = findAccreditationByToken(state, token);
+  if (!view) return { ok: false as const, reason: 'accredito non valido o QR manomesso' };
+  if (view.user_id !== userId) {
+    return { ok: false as const, reason: 'questo accredito appartiene a un altro utente' };
+  }
+  const acc = state.accreditations.find((a) => a.id === view.id)!;
+  if (acc.payment_status === 'paid') {
+    return { ok: true as const, accreditation: view, already: true as const };
+  }
+  acc.payment_status = 'paid';
+  acc.paid_at = new Date().toISOString();
+  persistSoon(state);
+  return { ok: true as const, accreditation: findAccreditationByToken(state, token)!, already: false as const };
+}
+
+/**
+ * Check-in allo stand da parte dell'organizzatore: richiede presenza confermata
+ * e pagamento registrato (eventualmente incassato sul posto con collectPayment).
+ */
+export function checkInAccreditation(
+  state: DbState,
+  accreditationId: string,
+  actorId: string,
+  opts: { collectPayment?: boolean } = {},
+) {
   const acc = state.accreditations.find((a) => a.id === accreditationId);
   if (!acc) return { ok: false as const, reason: 'accredito non trovato' };
   const actor = state.users.find((u) => u.id === actorId);
@@ -1134,6 +1201,13 @@ export function checkInAccreditation(state: DbState, accreditationId: string, ac
   }
   if (acc.status === 'issued') {
     return { ok: false as const, reason: 'presenza non confermata dall’accreditato' };
+  }
+  if (acc.payment_status === 'due') {
+    if (!opts.collectPayment) {
+      return { ok: false as const, reason: 'pagamento non registrato: incassa alla presenza prima del check-in' };
+    }
+    acc.payment_status = 'paid';
+    acc.paid_at = new Date().toISOString();
   }
   acc.status = 'checked_in';
   persistSoon(state);
@@ -1149,6 +1223,10 @@ export function eventRoster(state: DbState, experienceId: string) {
         id: a.id,
         status: a.status,
         type: a.type,
+        paymentMethod: a.payment_method,
+        paymentStatus: a.payment_status,
+        amountEur: a.amount_eur,
+        discountEur: a.discount_eur,
         createdAt: a.created_at,
         confirmedAt: a.confirmed_at,
         holder: u ? { id: u.id, name: u.name, role: u.role, tier: u.status_tier } : null,

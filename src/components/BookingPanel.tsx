@@ -7,28 +7,70 @@ import { api } from '@/lib/client';
 const PROVENANCE = ['Residente nelle Marche', 'Turista in visita', 'Turista in programma'];
 const SPEND = ['Meno di 30 €', '30–60 €', '60–120 €', 'Oltre 120 €'];
 
-export default function BookingPanel({ experienceId, title }: { experienceId: string; title: string }) {
+const TYPE_LABEL: Record<string, string> = {
+  visitor: 'Ingresso prenotato',
+  showcooking: 'Showcooking con gli chef',
+  vip_guest: 'Ospite VIP',
+  popular_jury: 'Giuria popolare qualificata',
+};
+
+export default function BookingPanel({
+  experienceId,
+  title,
+  priceEur,
+  prizeDiscount,
+}: {
+  experienceId: string;
+  title: string;
+  priceEur?: number;
+  prizeDiscount?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [provenance, setProvenance] = useState('');
   const [spend, setSpend] = useState('');
   const [surveySent, setSurveySent] = useState(false);
-  const [accreditation, setAccreditation] = useState<{ id: string; qr_token: string; type: string } | null>(null);
+  const [payment, setPayment] = useState<'onsite' | 'online'>('onsite');
+  const [accreditation, setAccreditation] = useState<{
+    id: string;
+    qr_token: string;
+    type: string;
+    amount_eur: number;
+    discount_eur: number;
+    payment_status: 'due' | 'paid';
+    payment_method: 'onsite' | 'online';
+  } | null>(null);
+
+  const base = priceEur ?? 0;
+  const discount = prizeDiscount ? Math.round(base * 0.2 * 100) / 100 : 0;
+  const amount = Math.round((base - discount) * 100) / 100;
 
   const book = async () => {
     setBusy(true);
     setError('');
     try {
       const d = await api<{
-        accreditation: { id: string; qr_token: string; type: string } | null;
-        eligibility: string | null;
-      }>(`/api/experiences/${experienceId}/book`, { method: 'POST', body: JSON.stringify({}) });
+        accreditation: {
+          id: string;
+          qr_token: string;
+          type: string;
+          amount_eur: number;
+          discount_eur: number;
+          payment_status: 'due' | 'paid';
+          payment_method: 'onsite' | 'online';
+        };
+      }>(`/api/experiences/${experienceId}/book`, {
+        method: 'POST',
+        body: JSON.stringify({ payment }),
+      });
       setAccreditation(d.accreditation);
       setMsg(
-        d.accreditation
-          ? `Prenotazione registrata per: ${title}. Accredito evento emesso.`
-          : `Prenotazione registrata per: ${title}.`,
+        `Prenotazione registrata per: ${title}. QR di presenza emesso${
+          d.accreditation.payment_status === 'due'
+            ? `: € ${d.accreditation.amount_eur} da saldare alla presenza`
+            : arricchisciPagamento(d.accreditation.amount_eur)
+        }.`,
       );
     } catch (e) {
       setError((e as Error).message);
@@ -37,8 +79,35 @@ export default function BookingPanel({ experienceId, title }: { experienceId: st
     }
   };
 
+  const arricchisciPagamento = (value: number) => ` pagato online (€ ${value})`;
+
   return (
     <div>
+      <div className="pay-choice">
+        <label>
+          <input
+            type="radio"
+            name={`pay-${experienceId}`}
+            checked={payment === 'onsite'}
+            onChange={() => setPayment('onsite')}
+          />
+          Pago alla presenza
+        </label>
+        <label>
+          <input
+            type="radio"
+            name={`pay-${experienceId}`}
+            checked={payment === 'online'}
+            onChange={() => setPayment('online')}
+          />
+          Pago online ora
+        </label>
+      </div>
+      {base > 0 ? (
+        <div className="t-meta" style={{ marginBottom: 6 }}>
+          € {base} {discount > 0 ? `− sconto premio 20% (€ ${discount}) = € ${amount}` : 'a persona'}
+        </div>
+      ) : null}
       <button className="btn blue small" onClick={book} disabled={busy}>
         {busy ? 'Prenotazione…' : 'Prenota esperienza'}
       </button>
@@ -46,18 +115,17 @@ export default function BookingPanel({ experienceId, title }: { experienceId: st
       {accreditation ? (
         <div className="accreditation-card" style={{ marginTop: 10 }}>
           <div>
-            <span className="challenge-tag">Accredito evento</span>
-            <div style={{ fontWeight: 900, marginTop: 6 }}>
-              {accreditation.type === 'showcooking'
-                ? 'Showcooking con gli chef'
-                : accreditation.type === 'vip_guest'
-                  ? 'Ospite VIP'
-                  : 'Giuria popolare qualificata'}
+            <span className="challenge-tag">QR di presenza</span>
+            <div style={{ fontWeight: 900, marginTop: 6 }}>{TYPE_LABEL[accreditation.type]}</div>
+            <div className="t-meta">
+              {accreditation.payment_status === 'due'
+                ? `€ ${accreditation.amount_eur} da saldare alla presenza`
+                : `Pagato € ${accreditation.amount_eur}`}{' '}
+              · il QR apre conferma e pagamento
             </div>
-            <div className="t-meta">Il QR apre il link di conferma della presenza</div>
           </div>
           <Link className="btn small primary" href={`/accredito/${encodeURIComponent(accreditation.qr_token)}`}>
-            Apri e conferma
+            Apri il QR
           </Link>
         </div>
       ) : null}

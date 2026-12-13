@@ -12,7 +12,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (venue.owner_user_id !== user.id && user.role !== 'admin') {
     return json({ ok: false, error: 'roster riservato alla struttura organizzatrice' }, 403);
   }
-  const events = state.experiences.filter((e) => e.venue_id === id && e.category === 5);
+  // Tutti gli eventi e le esperienze prenotabili: ogni prenotazione ha un QR
+  const events = state.experiences.filter((e) => e.venue_id === id);
   return json({
     ok: true,
     events: events.map((e) => ({

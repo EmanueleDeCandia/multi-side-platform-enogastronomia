@@ -46,7 +46,11 @@ interface Challenge {
 interface RosterRow {
   id: string;
   status: 'issued' | 'confirmed' | 'checked_in';
-  type: 'showcooking' | 'popular_jury' | 'vip_guest';
+  type: 'visitor' | 'showcooking' | 'popular_jury' | 'vip_guest';
+  paymentMethod: 'online' | 'onsite';
+  paymentStatus: 'due' | 'paid';
+  amountEur: number;
+  discountEur: number;
   holder: { id: string; name: string; role: string; tier: string | null } | null;
 }
 
@@ -212,10 +216,13 @@ export default function DashboardPage() {
     }
   };
 
-  const checkIn = async (id: string) => {
+  const checkIn = async (id: string, collectPayment = false) => {
     setError('');
     try {
-      await api(`/api/accreditations/${id}/checkin`, { method: 'POST', body: JSON.stringify({}) });
+      await api(`/api/accreditations/${id}/checkin`, {
+        method: 'POST',
+        body: JSON.stringify({ collectPayment }),
+      });
       setMsg('Check-in registrato: accredito utilizzato all’ingresso.');
       load(venueId);
     } catch (e) {
@@ -547,7 +554,7 @@ export default function DashboardPage() {
               <div className="panel-head"><h3>Accrediti evento (showcooking e giurie)</h3></div>
               <div className="panel-body">
                 {events.length === 0 ? (
-                  <div className="empty">Nessun evento dal vivo (categoria 5) per questa struttura</div>
+                  <div className="empty">Nessuna esperienza prenotabile per questa struttura</div>
                 ) : (
                   events.map((ev) => (
                     <div key={ev.id} style={{ marginBottom: 16 }}>
@@ -558,16 +565,26 @@ export default function DashboardPage() {
                         </span>
                       </div>
                       {ev.roster.length === 0 ? (
-                        <div className="t-meta">Nessun accredito emesso: arrivano dalle prenotazioni idonee</div>
+                        <div className="t-meta">Nessun QR emesso: arriva con la prima prenotazione</div>
                       ) : (
                         ev.roster.map((r) => (
                           <div className="challenge-row" key={r.id}>
                             <div style={{ flex: 1, minWidth: 170 }}>
                               <b>{r.holder?.name ?? 'Utente'}</b>
                               <div className="t-meta">
-                                {r.type === 'showcooking' ? 'Showcooking' : r.type === 'vip_guest' ? 'Ospite VIP' : 'Giuria popolare'}
+                                {r.type === 'showcooking'
+                                  ? 'Showcooking'
+                                  : r.type === 'vip_guest'
+                                    ? 'Ospite VIP'
+                                    : r.type === 'popular_jury'
+                                      ? 'Giuria popolare'
+                                      : 'Ingresso prenotato'}
                                 {' · '}
                                 {r.holder?.tier ?? r.holder?.role.replace('_', ' ')}
+                                {' · '}
+                                {r.paymentStatus === 'paid'
+                                  ? `pagato € ${r.amountEur}`
+                                  : `da incassare € ${r.amountEur}`}
                               </div>
                             </div>
                             <span className={`status-pill ${r.status === 'issued' ? 'pending' : 'ok'}`}>
@@ -575,7 +592,7 @@ export default function DashboardPage() {
                             </span>
                             {r.status === 'confirmed' ? (
                               <button className="btn small primary" onClick={() => checkIn(r.id)}>
-                                Registra check-in
+                                {r.paymentStatus === 'paid' ? 'Registra check-in' : 'Incassa e check-in'}
                               </button>
                             ) : null}
                           </div>
@@ -585,8 +602,8 @@ export default function DashboardPage() {
                   ))
                 )}
                 <p style={{ fontSize: 12, fontWeight: 700 }}>
-                  L’accredito nasce solo da una prenotazione idonea; il QR community apre la conferma
-                  di presenza e il check-in si registra qui all’ingresso.
+                  Ogni prenotazione emette un QR: apre la conferma di presenza e il pagamento per chi
+                  non ha saldato online. Qui si incassa alla presenza e si registra il check-in.
                 </p>
               </div>
             </div>

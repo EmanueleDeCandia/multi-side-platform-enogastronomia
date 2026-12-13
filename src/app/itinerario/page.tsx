@@ -32,13 +32,15 @@ const PROVINCE_NAMES: Record<string, string> = {
 export default function ItineraryPage() {
   const [data, setData] = useState<Itinerary | null>(null);
   const [categories, setCategories] = useState<Record<string, string>>({});
+  const [hasPrizeLevel, setHasPrizeLevel] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api<{ itinerary: Itinerary; categories: Record<string, string> }>('/api/itinerary')
+    api<{ itinerary: Itinerary; categories: Record<string, string>; prizeDiscount: boolean }>('/api/itinerary')
       .then((d) => {
         setData(d.itinerary);
         setCategories(d.categories);
+        setHasPrizeLevel(d.prizeDiscount);
       })
       .catch((e: Error) => setError(e.message));
   }, []);
@@ -103,7 +105,7 @@ export default function ItineraryPage() {
                           €{stop.experience.price_eur} · {stop.experience.booked}/{stop.experience.capacity} posti
                         </div>
                         <div style={{ marginTop: 10 }}>
-                          <BookingPanel experienceId={stop.experience.id} title={stop.experience.title} />
+                          <BookingPanel experienceId={stop.experience.id} title={stop.experience.title} priceEur={stop.experience.price_eur} prizeDiscount={hasPrizeLevel} />
                         </div>
                       </>
                     ) : (

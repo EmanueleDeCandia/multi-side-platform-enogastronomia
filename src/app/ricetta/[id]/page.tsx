@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { headers } from 'next/headers';
 import { db } from '@/lib/store';
-import { recipeScores } from '@/lib/service';
+import { hasPrizeDiscount, recipeScores } from '@/lib/service';
 import { PROVINCE_NAMES } from '@/lib/types';
 import VotePanel from '@/components/VotePanel';
 import UgcComposer from '@/components/UgcComposer';
@@ -20,6 +21,9 @@ function certClass(c: string | null): string {
 export default async function RecipePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const state = db();
+  const currentUserId = (await headers()).get('x-user-id');
+  const currentUser = state.users.find((u) => u.id === currentUserId) ?? null;
+  const prizeDiscount = currentUser ? hasPrizeDiscount(currentUser) : false;
   const recipe = state.recipes.find((r) => r.id === id);
   if (!recipe) notFound();
   const venue = state.venues.find((v) => v.id === recipe.venue_id) ?? null;
@@ -283,7 +287,7 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
                       <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', margin: '4px 0 10px' }}>
                         Categoria {e.category} · €{e.price_eur} · {e.booked}/{e.capacity} posti
                       </div>
-                      <BookingPanel experienceId={e.id} title={e.title} />
+                      <BookingPanel experienceId={e.id} title={e.title} priceEur={e.price_eur} prizeDiscount={prizeDiscount} />
                     </div>
                   ))
                 )}

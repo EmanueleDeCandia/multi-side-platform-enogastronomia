@@ -11,6 +11,9 @@ const ROLE_LABEL: Record<string, string> = {
   opinion_leader: 'Opinion Leader',
   pro_chef: 'Chef professionista',
   press_critic: 'Critica enogastronomica',
+  restaurateur: 'Ristoratore',
+  hotel_partner: 'Hotel partner',
+  admin: 'Staff piattaforma',
   user: 'Voce della community',
 };
 
@@ -70,6 +73,9 @@ export default async function AccreditationPage({ params }: { params: Promise<{ 
                   <tr><th>Evento</th><td>{acc.experience?.title ?? '—'}</td></tr>
                   <tr><th>Struttura</th><td>{venue ? `${venue.name} · ${venue.town}` : 'Circuito regionale'}</td></tr>
                   <tr><th>Tipo di accredito</th><td>{ACCREDITATION_LABELS[acc.type]}</td></tr>
+                  <tr><th>Prezzo</th><td>€ {acc.price_eur}{acc.discount_eur > 0 ? ` − sconto premio 20% € ${acc.discount_eur}` : ''}</td></tr>
+                  <tr><th>Importo dovuto</th><td><b>€ {acc.amount_eur}</b> {acc.payment_status === 'paid' ? '(pagato)' : '(da saldare alla presenza)'}</td></tr>
+                  <tr><th>Modalità</th><td>{acc.payment_method === 'online' ? 'pagamento online in prenotazione' : 'pagamento alla presenza dal QR'}</td></tr>
                   <tr><th>Stato</th><td><b>{acc.status === 'issued' ? 'emesso, presenza da confermare' : acc.status === 'confirmed' ? 'presenza confermata' : 'check-in effettuato'}</b></td></tr>
                   <tr><th>Emesso il</th><td>{new Date(acc.created_at).toLocaleString('it-IT')}</td></tr>
                   <tr><th>Confermato il</th><td>{acc.confirmed_at ? new Date(acc.confirmed_at).toLocaleString('it-IT') : '—'}</td></tr>
@@ -78,7 +84,14 @@ export default async function AccreditationPage({ params }: { params: Promise<{ 
               </table>
 
               <div style={{ marginTop: 14 }}>
-                <ConfirmAccreditation token={decoded} status={acc.status} alreadyConfirmed={acc.status !== 'issued'} />
+                <ConfirmAccreditation
+                  token={decoded}
+                  status={acc.status}
+                  alreadyConfirmed={acc.status !== 'issued'}
+                  paymentStatus={acc.payment_status}
+                  amount={acc.amount_eur}
+                  paymentMethod={acc.payment_method}
+                />
               </div>
             </div>
           </div>

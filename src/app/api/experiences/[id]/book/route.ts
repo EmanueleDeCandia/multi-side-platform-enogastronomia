@@ -8,7 +8,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!user) return json({ ok: false, error: 'registrazione richiesta per prenotare' }, 401);
   const body = await req.json().catch(() => ({}));
   const state = db();
-  const result = bookExperience(state, user, id, Number(body?.seats) > 0 ? Number(body.seats) : 1);
+  const payment = body?.payment === 'online' ? 'online' : 'onsite';
+  const result = bookExperience(
+    state,
+    user,
+    id,
+    Number(body?.seats) > 0 ? Number(body.seats) : 1,
+    payment,
+  );
   if (!result.ok) return json(result, 409);
   return json({
     ok: true,

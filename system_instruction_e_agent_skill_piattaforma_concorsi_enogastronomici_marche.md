@@ -133,6 +133,14 @@ Il sistema gestisce 5 tipologie di esperienze prenotabili e riscattabili con i v
 4. **Itinerari Tematici Inter-Provinciali**: percorsi multi-tappa generati dinamicamente in base alle ricette votate dall'utente.
 5. **Eventi Dal Vivo, Sagre Storiche e Showcooking**: biglietteria, accredito VIP per *Carismatici del Gusto* e *Community Chef*, e premiazioni finali dei contest.
 
+### 7.1 Regola di accesso: prenotazione obbligatoria e QR di presenza per ogni utente
+
+- **Ogni utente deve prenotare** l'esperienza o l'evento: la prenotazione è il presupposto unico dell'ingresso e non esiste accesso senza booking registrato.
+- **Ogni prenotazione emette un QR di presenza**, senza eccezioni e per tutte e 5 le tipologie di esperienza: vale per gli utenti che hanno raggiunto almeno un livello di premio (a partire dallo **Sconto 20%** di Ambasciatore del Gusto) e vale anche per i votanti e per i non votanti che prenotano un'esperienza locale.
+- **Il QR serve a controllare la presenza**: apre il link di conferma della presenza, nominale e legata all'account del titolare; l'organizzatore registra il check-in dal roster della struttura solo dopo la conferma.
+- **Il QR indirizza al proprio account e consente il pagamento alla presenza**: nella prenotazione non tutti gli utenti pagano online, quindi chi sceglie il pagamento alla presenza salda l'importo dovuto al momento della presenza, aprendo il QR e completando il pagamento sul proprio account; il check-in richiede il pagamento registrato (incassabile anche dall'organizzatore all'ingresso).
+- **Sconto premio**: chi ha raggiunto almeno il primo livello di premio riceve lo sconto del 20% calcolato sull'importo della prenotazione, con tracciamento di prezzo pieno, sconto e importo dovuto.
+
 ---
 
 ## 8. Laboratorio Lean Startup, Testing e Marketing Research
@@ -183,6 +191,8 @@ Le scelte tecnologiche sono **orientative e adattabili** al contesto rilevato ne
 - `UgcVariation`: `id`, `base_recipe_id`, `author_user_id`, `modified_ingredients_json`, `modified_techniques_json`, `tasting_notes`, `media_urls`, `adopted_by_venue` (boolean).
 - `VipInvitation`: `id`, `sender_id` (Venue o User), `invitee_email`, `target_role` (`opinion_leader`, `pro_chef`, `press_critic`), `invite_token`, `status`.
 - `TourismExperience`: `id`, `venue_id`, `category` (1-5), `linked_recipe_ids`, `booking_funnel_config`.
+- `ExperienceBooking`: `id`, `user_id`, `experience_id`, `seats`, `status` (`booked`, `cancelled`) — presupposto dell'ingresso.
+- `EventAccreditation`: `id`, `user_id`, `experience_id`, `booking_id`, `type` (`visitor`, `showcooking`, `popular_jury`, `vip_guest`), `status` (`issued`, `confirmed`, `checked_in`), `payment_method` (`online`, `onsite`), `payment_status` (`due`, `paid`), `price_eur`, `discount_eur`, `amount_eur`, `qr_token`, `confirmed_at`, `paid_at`.
 
 ---
 

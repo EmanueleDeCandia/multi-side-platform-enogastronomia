@@ -8,7 +8,7 @@ import { signToken, newId } from './domain';
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -424,20 +424,37 @@ export function buildSeed(): DbState {
       id: 'bk_2', user_id: 'u_carismatico', experience_id: 'exp_5', seats: 2,
       status: 'booked', created_at: '2025-10-27T09:05:00.000Z',
     },
+    {
+      id: 'bk_3', user_id: 'u_ambasciatore', experience_id: 'exp_1', seats: 2,
+      status: 'booked', created_at: '2025-10-29T16:40:00.000Z',
+    },
   ];
 
   const accreditations: DbState['accreditations'] = [
     {
       id: 'acc_1', user_id: 'u_chef', experience_id: 'exp_5', booking_id: 'bk_1',
       type: 'showcooking', status: 'issued',
+      payment_method: 'onsite', payment_status: 'due',
+      price_eur: 50, discount_eur: 0, amount_eur: 50,
       qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_1' }),
-      created_at: '2025-10-27T09:00:00.000Z', confirmed_at: null,
+      created_at: '2025-10-27T09:00:00.000Z', confirmed_at: null, paid_at: null,
     },
     {
       id: 'acc_2', user_id: 'u_carismatico', experience_id: 'exp_5', booking_id: 'bk_2',
       type: 'vip_guest', status: 'confirmed',
+      payment_method: 'online', payment_status: 'paid',
+      price_eur: 50, discount_eur: 0, amount_eur: 50,
       qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_2' }),
       created_at: '2025-10-27T09:05:00.000Z', confirmed_at: '2025-10-28T18:20:00.000Z',
+      paid_at: '2025-10-27T09:06:00.000Z',
+    },
+    {
+      id: 'acc_3', user_id: 'u_ambasciatore', experience_id: 'exp_1', booking_id: 'bk_3',
+      type: 'visitor', status: 'issued',
+      payment_method: 'onsite', payment_status: 'due',
+      price_eur: 90, discount_eur: 18, amount_eur: 72,
+      qr_token: signToken({ kind: 'event_accreditation', accreditation_id: 'acc_3' }),
+      created_at: '2025-10-29T16:40:00.000Z', confirmed_at: null, paid_at: null,
     },
   ];
 

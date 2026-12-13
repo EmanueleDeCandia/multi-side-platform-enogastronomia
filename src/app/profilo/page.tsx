@@ -21,8 +21,12 @@ interface MyVariation {
 
 interface Accreditation {
   id: string;
-  type: 'showcooking' | 'popular_jury' | 'vip_guest';
+  type: 'visitor' | 'showcooking' | 'popular_jury' | 'vip_guest';
   status: 'issued' | 'confirmed' | 'checked_in';
+  payment_status: 'due' | 'paid';
+  payment_method: 'online' | 'onsite';
+  amount_eur: number;
+  discount_eur: number;
   qr_token: string;
   created_at: string;
   confirmed_at: string | null;
@@ -154,8 +158,8 @@ export default function ProfilePage() {
               <div className="panel-body">
                 {accreditations.length === 0 ? (
                   <div className="empty">
-                    Nessun accredito: prenota un evento dal vivo; se sei Community Chef, Carismatico o
-                    giurato popolare l’accredito viene emesso con la prenotazione
+                    Nessun QR di presenza: ogni prenotazione (evento o esperienza locale) emette un QR
+                    per confermare la presenza e saldare alla presenza
                   </div>
                 ) : (
                   accreditations.map((a) => (
@@ -167,8 +171,12 @@ export default function ProfilePage() {
                             ? 'Showcooking'
                             : a.type === 'vip_guest'
                               ? 'Ospite VIP'
-                              : 'Giuria popolare'}{' '}
+                              : a.type === 'popular_jury'
+                                ? 'Giuria popolare'
+                                : 'Ingresso prenotato'}{' '}
                           · {a.status === 'issued' ? 'da confermare' : a.status === 'confirmed' ? 'presenza confermata' : 'check-in effettuato'}
+                          {' · '}
+                          {a.payment_status === 'paid' ? `pagato € ${a.amount_eur}` : `€ ${a.amount_eur} da pagare alla presenza`}
                         </div>
                       </div>
                       <Link className="btn small" href={`/accredito/${encodeURIComponent(a.qr_token)}`}>

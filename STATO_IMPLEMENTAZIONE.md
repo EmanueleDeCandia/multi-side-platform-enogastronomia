@@ -96,7 +96,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | 31 | Status Community Chef | **I** | Al raggiungimento di 2 varianti, badge dedicato |
 | 32 | Profilo ricettario pubblico | **P** | Ricettario visibile nel proprio profilo; manca la pagina pubblica per terzi |
 | 33 | Co-branding fuori-menu con menzione autore | **P** | Adozione tracciata e tag; manca la menzione nominativa nella scheda pubblica della struttura |
-| 34 | Showcooking e giurie popolari qualificate | **I** | Accredito evento emesso dalla prenotazione (showcooking / giuria popolare / ospite VIP), QR community che apre la conferma di presenza, roster e check-in per l'organizzatore |
+| 34 | Showcooking e giurie popolari qualificate | **I** | QR di presenza emesso da **ogni** prenotazione (visitor/showcooking/giuria/VIP), con conferma presenza, pagamento alla presenza e check-in in dashboard |
 
 ### §6 Stampa, opinion leader, chef pro
 | # | Requisito | Stato | Evidenza |
@@ -157,6 +157,27 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 | §7 Itinerario dinamico (categoria 4) | `buildItinerary` genera una tappa per provincia dalle ricette votate (ordine di scoperta), collega l'esperienza prenotabile, calcola il totale e ricade sulla classifica se l'utente non ha voti; API `/api/itinerary`, pagina `/itinerario` con prenotazione per tappa, CTA in home e profilo |
 | §6 Press kit scaricabile | `pressKitMarkdown` produce il dossier completo (storia, filiera, tecniche, allergeni, engagement, varianti UGC anche adottate, valutazioni tecniche); endpoint con `Content-Disposition` e pulsante "Scarica dossier (.md)" in `/stampa` |
 
+## 3-ter-bis. Verifica richiesta: il QR di presenza spetta a ogni utente?
+
+**Esito della verifica sul codice precedente**: la premessa non era rispettata.
+
+| Profilo | Stato precedente | Aspettativa richiesta | Stato attuale |
+| --- | --- | --- | --- |
+| Ambasciatore del Gusto (primo livello di premio, sconto 20%) — `u_ambasciatore` | **Nessun QR**: `accreditationTypeFor` → `null`, sconto mai applicato | QR + sconto 20% | QR `visitor`, prezzo €90, sconto €18, dovuti €72 |
+| Votante Attivo — `u_votante` | **Nessun QR** | QR per prenotare esperienze locali | QR `visitor` su qualunque esperienza prenotata |
+| Utente non votante e senza premi — `u_pend_1` | **Nessun QR** | QR per prenotare esperienze locali | QR `visitor`, pagamento alla presenza |
+| Mecenate — `u_mecenate` | QR solo su eventi categoria 5 | QR sempre | QR `popular_jury` su eventi, `visitor` altrove |
+| Community Chef / Carismatico / stampa | QR solo su eventi categoria 5 | QR sempre | Tipologia d'onore su eventi, `visitor` altrove |
+
+Causa: l'emissione era subordinata a `accreditationTypeFor(user) !== null` **e** a
+`experience.category === 5`, e lo sconto premio esisteva solo come voucher separato,
+mai applicato al prezzo della prenotazione.
+
+**Correzione implementata**: ogni prenotazione emette un QR; il QR apre il link di
+conferma presenza **e** il pagamento sul proprio account per chi non paga online;
+il check-in richiede presenza confermata e pagamento registrato (incassabile
+dall'organizzatore all'ingresso).
+
 ## 3-ter. Accrediti evento — implementati in questa iterazione
 
 Tutto parte dalla **prenotazione**: l'accredito non è un biglietto separato, è un
@@ -164,18 +185,20 @@ diritto che si materializza solo con il booking di un evento dal vivo (categoria
 
 | Aspetto | Implementazione |
 | --- | --- |
-| Prenotazione | `ExperienceBooking` registrato da `bookExperience` con controllo capienza e blocco doppie prenotazioni |
-| Idoneità | Community Chef → `showcooking`; Carismatico del Gusto → `vip_guest`; Mecenate, opinion leader, chef pro, critico → `popular_jury` |
-| Emissione | Alla prenotazione idonea viene creato l'`EventAccreditation` con QR firmato (`issued`) |
-| QR community | Il QR contiene l'URL `/accredito/<token>`: apre la pagina di **conferma della presenza**, nominale e idempotente (`confirmed` + timestamp) |
-| Check-in | Registrato dall'organizzatore solo dopo la conferma, con controllo di proprietà della struttura (`checked_in`) |
-| Superfici | profilo (elenco accrediti), scheda ricetta/itinerario (feedback post-prenotazione con link), dashboard (roster evento e check-in) |
-| API | `POST /api/experiences/[id]/book`, `GET /api/accreditations`, `POST /api/accreditations/confirm`, `POST /api/accreditations/[id]/checkin`, `GET /api/venues/[id]/accreditations` |
-| Test | 12 nuovi test su idoneità, emissione, token manomesso, conferma di terzi, idempotenza, check-in, roster |
+| Prenotazione | `ExperienceBooking` registrato da `bookExperience` con controllo capienza e blocco doppie prenotazioni; **obbligatoria per ogni utente** |
+| Tipologia | `visitor` per ogni prenotazione; sugli eventi dal vivo Community Chef → `showcooking`, Carismatico → `vip_guest`, Mecenate/opinion leader/chef pro/critico → `popular_jury` |
+| Emissione | **Ogni** prenotazione crea un `EventAccreditation` con QR firmato (`issued`), su tutte le 5 categorie |
+| Sconto premio | Dal livello Ambasciatore del Gusto (sconto 20%) l'importo è calcolato come prezzo pieno − sconto, tracciato in `price_eur`/`discount_eur`/`amount_eur` |
+| QR di presenza | Il QR contiene l'URL `/accredito/<token>`: apre la **conferma della presenza**, nominale e idempotente (`confirmed` + timestamp) |
+| Pagamento | `payment_method` `online` (saldo immediato) o `onsite` (dovuto); dal QR il titolare salda alla presenza con `POST /api/accreditations/pay` |
+| Check-in | Solo a presenza confermata e pagamento registrato, da parte della struttura proprietaria; `collectPayment` incassa all'ingresso (`checked_in`) |
+| Superfici | profilo (QR, stato e importo), scheda ricetta/itinerario (scelta pagamento online/presenza + link QR), dashboard (roster con incasso e check-in) |
+| API | `POST /api/experiences/[id]/book`, `GET /api/accreditations`, `POST /api/accreditations/confirm`, `POST /api/accreditations/pay`, `POST /api/accreditations/[id]/checkin`, `GET /api/venues/[id]/accreditations` |
+| Test | 20 test su tipologie, sconto 20%, prenotazione di votanti/non votanti, pagamento online/alla presenza, token manomesso, conferma e pagamento di terzi, idempotenza, check-in e roster |
 
 ## 4. Test automatici
 
-`npm test` → **69/69 verdi**, `npm run build` e `npm run typecheck` puliti.
+`npm test` → **77/77 verdi**, `npm run build` e `npm run typecheck` puliti.
 
 | Area | Test |
 | --- | --- |
@@ -189,7 +212,7 @@ diritto che si materializza solo con il booking di un evento dal vivo (categoria
 | Composer B2B | ownership, ingredienti senza produttore, titolo corto, filiera preservata, visibilità struttura |
 | Itinerario | tappe per provincia senza duplicati, esperienze collegate, somma prezzi, fallback classifica |
 | Press kit | contenuti del dossier, varianti adottate con autore, ricetta inesistente |
-| Accrediti evento | idoneità per ruolo/tier, emissione da prenotazione, doppia prenotazione, conferma nominale e idempotente, token manomesso, check-in, roster |
+| QR di presenza | tipologia per ruolo/tier, QR per votanti e non votanti, sconto 20% dal primo premio, pagamenti online/alla presenza, token manomesso, conferma e pagamento di terzi, idempotenza, check-in con incasso, roster |
 | Anti-frode | voto unico, auto-referral, max 3 account per dispositivo |
 | Client | storage bloccato nell'iframe, retry su 401, propagazione errori |
 
@@ -219,8 +242,8 @@ src/app/invito/[code]  landing invito con OpenGraph
 src/app/verifica/[hash] verifica pubblica certificato
 src/app/t/[token]      scansione QR tavolo → voto
 src/app/v/[token]      scansione QR voucher → riscatto atomico
-src/app/accredito/[token] QR community → conferma presenza evento
-tests/                 69 test (domain, referral, challenges, features, accreditations, client)
+src/app/accredito/[token] QR di presenza → conferma + pagamento
+tests/                 77 test (domain, referral, challenges, features, accreditations, client)
 ```
 
 Persistenza: `data/db.json` con `schema_version` (reset automatico al cambio schema);

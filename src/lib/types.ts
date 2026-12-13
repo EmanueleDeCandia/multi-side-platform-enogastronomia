@@ -137,7 +137,9 @@ export interface ExperienceBooking {
   created_at: string;
 }
 
-export type AccreditationType = 'showcooking' | 'popular_jury' | 'vip_guest';
+export type AccreditationType = 'visitor' | 'showcooking' | 'popular_jury' | 'vip_guest';
+
+export type PaymentMethod = 'online' | 'onsite';
 
 /**
  * Accredito evento (showcooking, giuria popolare, ospite VIP): nasce dalla
@@ -150,9 +152,16 @@ export interface EventAccreditation {
   booking_id: string;
   type: AccreditationType;
   status: 'issued' | 'confirmed' | 'checked_in';
+  /** Chi paga online salda subito; chi non paga online salda alla presenza dal QR. */
+  payment_method: PaymentMethod;
+  payment_status: 'due' | 'paid';
+  price_eur: number;
+  discount_eur: number;
+  amount_eur: number;
   qr_token: string;
   created_at: string;
   confirmed_at: string | null;
+  paid_at: string | null;
 }
 
 export type BadgeType = 'badge' | 'impact_distinction' | 'verifiable_certificate';
