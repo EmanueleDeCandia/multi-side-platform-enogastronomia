@@ -2,17 +2,42 @@
 // In produzione: PostgreSQL (CTE ricorsive per il grafo referral) + Redis
 // (classifiche real-time, rate limiting). Qui: singleton + JSON per demo.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbState } from './types';
 import { buildSeed, SCHEMA_VERSION } from './seed';
 
-const DB_PATH = join(process.cwd(), 'data', 'db.json');
+export const DB_PATH = join(process.cwd(), 'data', 'db.json');
+
+/** Copia di sicurezza prima di sovrascrivere un DB non compatibile. */
+function backupBeforeReset(raw: string): void {
+  if (process.env.MARCHE_NO_PERSIST === '1') return;
+  try {
+    const dataDir = join(process.cwd(), 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    writeFileSync(join(dataDir, `db.json.bak-${stamp}`), raw, 'utf8');
+    // conserva solo gli ultimi 5 backup
+    const backups = readdirSync(dataDir)
+      .filter((f) => f.startsWith('db.json.bak-'))
+      .sort();
+    for (const old of backups.slice(0, Math.max(0, backups.length - 5))) {
+      try {
+        unlinkSync(join(dataDir, old));
+      } catch {
+        // ignora
+      }
+    }
+  } catch {
+    // backup best-effort: non blocca l'avvio
+  }
+}
 
 function load(): DbState {
+  let raw: string | null = null;
   try {
     if (existsSync(DB_PATH)) {
-      const raw = readFileSync(DB_PATH, 'utf8');
+      raw = readFileSync(DB_PATH, 'utf8');
       const parsed = JSON.parse(raw) as DbState;
       if (
         parsed &&
@@ -24,8 +49,9 @@ function load(): DbState {
       }
     }
   } catch {
-    // fallback al seed
+    // file corrotto: si riparte dal seed, ma prima si salva una copia
   }
+  if (raw) backupBeforeReset(raw);
   const seed = buildSeed();
   persist(seed);
   return seed;

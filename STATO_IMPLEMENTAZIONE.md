@@ -7,9 +7,10 @@ gap trovati su **referral marketing** e **tracciabilità invitanti/invitati**.
 Legenda: **I** = implementato e verificato · **P** = parziale (funziona, manca una parte della specifica) · **M** = mancante.
 
 **Sintesi**: 51 requisiti verificati → 40 implementati (78%), 11 parziali (22%), **0 mancanti**.
-Avanzamento ponderato (parziali al 50%): **89%**. Nessun requisito è più assente:
-restano solo rifiniture (upload file, profilo pubblico chef, A/B con metriche,
-infrastruttura Postgres/Redis).
+Avanzamento ponderato (parziali al 50%): **89%**. Questa percentuale misura la **copertura
+della SKILL**, non l'idoneità alla produzione: la revisione tecnica è in
+[`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md) (verdetto: **non idonea al go-live**,
+6 rischi bloccanti su identità, dati, pagamenti e conformità).
 
 ---
 
@@ -75,7 +76,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | 14 | L2 Ambasciatore: voucher 20% QR monouso | **I** | `vouchersForTier`, riscatto atomico |
 | 15 | L3 Mecenate: pernottamento gratuito | **I** | idem |
 | 16 | L4 Carismatico: 2° livello ≥3 **oppure** VIP/Chef in rete | **I** | `computeReferralStats` + `evaluateTier`, test |
-| 17 | Privilegi L4 (moltiplicatore XP, degustazioni, eventi, Hall of Fame) | **P** | Hall of Fame e XP tracciati; manca l'enforcement dei benefit (accrediti evento) |
+| 17 | Privilegi L4 (moltiplicatore XP, degustazioni, eventi, Hall of Fame) | **P** | Hall of Fame e XP tracciati; accrediti evento ora implementati (`vip_guest` per il Carismatico); mancano moltiplicatore XP esplicito e priorità sulle degustazioni |
 | 18 | Badge dinamici di ruolo | **I** | `issueBadge` per ogni tier |
 | 19 | Talent Scout | **I** | Badge emesso a VIP in rete |
 | 20 | Effetto Domino | **I** | Badge a ≥3 referral di 2° livello |
@@ -129,7 +130,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | 48 | 12 ricette identitarie su 5 province + seed completo | **I** | `src/lib/seed.ts` |
 | 49 | Stack con PostgreSQL + Redis (CTE ricorsive, cache, rate limit) | **P** | Next.js/TS/zod/QR sì; persistenza JSON (Postgres/Redis non disponibili nell'harness) |
 | 50 | Architettura funzionale delle 5 schermate | **I** | Scheda ricetta, tracker post-voto, composer UGC, dashboard strutture, profilo |
-| 51 | Test suite sui 4 requisiti §12.5 | **I** | 34 test (referral 2 livelli + VIP, punteggio composto, UGC+adozione, riscatto atomico) |
+| 51 | Test suite sui 4 requisiti §12.5 | **I** | 77 test (referral 2 livelli + VIP, punteggio composto, UGC+adozione, riscatto atomico, sfide, composer, itinerari, press kit, QR di presenza) |
 
 ---
 
@@ -157,6 +158,26 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 | §7 Itinerario dinamico (categoria 4) | `buildItinerary` genera una tappa per provincia dalle ricette votate (ordine di scoperta), collega l'esperienza prenotabile, calcola il totale e ricade sulla classifica se l'utente non ha voti; API `/api/itinerary`, pagina `/itinerario` con prenotazione per tappa, CTA in home e profilo |
 | §6 Press kit scaricabile | `pressKitMarkdown` produce il dossier completo (storia, filiera, tecniche, allergeni, engagement, varianti UGC anche adottate, valutazioni tecniche); endpoint con `Content-Disposition` e pulsante "Scarica dossier (.md)" in `/stampa` |
 
+## 3-ter. Accrediti evento — implementati in questa iterazione
+
+Tutto parte dalla **prenotazione**: l'accredito non è un biglietto separato, è un
+diritto che si materializza solo con il booking. Dalla regola §7.1 della SKILL ogni
+prenotazione — su tutte e 5 le categorie — emette un QR di presenza; le tipologie
+d'onore (showcooking, giuria popolare, ospite VIP) valgono sugli eventi dal vivo.
+
+| Aspetto | Implementazione |
+| --- | --- |
+| Prenotazione | `ExperienceBooking` registrato da `bookExperience` con controllo capienza e blocco doppie prenotazioni; **obbligatoria per ogni utente** |
+| Tipologia | `visitor` per ogni prenotazione; sugli eventi dal vivo Community Chef → `showcooking`, Carismatico → `vip_guest`, Mecenate/opinion leader/chef pro/critico → `popular_jury` |
+| Emissione | **Ogni** prenotazione crea un `EventAccreditation` con QR firmato (`issued`), su tutte le 5 categorie |
+| Sconto premio | Dal livello Ambasciatore del Gusto (sconto 20%) l'importo è calcolato come prezzo pieno − sconto, tracciato in `price_eur`/`discount_eur`/`amount_eur` |
+| QR di presenza | Il QR contiene l'URL `/accredito/<token>`: apre la **conferma della presenza**, nominale e idempotente (`confirmed` + timestamp) |
+| Pagamento | `payment_method` `online` (saldo immediato) o `onsite` (dovuto); dal QR il titolare salda alla presenza con `POST /api/accreditations/pay` |
+| Check-in | Solo a presenza confermata e pagamento registrato, da parte della struttura proprietaria; `collectPayment` incassa all'ingresso (`checked_in`) |
+| Superfici | profilo (QR, stato e importo), scheda ricetta/itinerario (scelta pagamento online/presenza + link QR), dashboard (roster con incasso e check-in) |
+| API | `POST /api/experiences/[id]/book`, `GET /api/accreditations`, `POST /api/accreditations/confirm`, `POST /api/accreditations/pay`, `POST /api/accreditations/[id]/checkin`, `GET /api/venues/[id]/accreditations` |
+| Test | 20 test su tipologie, sconto 20%, prenotazione di votanti/non votanti, pagamento online/alla presenza, token manomesso, conferma e pagamento di terzi, idempotenza, check-in e roster |
+
 ## 3-ter-bis. Verifica richiesta: il QR di presenza spetta a ogni utente?
 
 **Esito della verifica sul codice precedente**: la premessa non era rispettata.
@@ -177,24 +198,6 @@ mai applicato al prezzo della prenotazione.
 conferma presenza **e** il pagamento sul proprio account per chi non paga online;
 il check-in richiede presenza confermata e pagamento registrato (incassabile
 dall'organizzatore all'ingresso).
-
-## 3-ter. Accrediti evento — implementati in questa iterazione
-
-Tutto parte dalla **prenotazione**: l'accredito non è un biglietto separato, è un
-diritto che si materializza solo con il booking di un evento dal vivo (categoria 5).
-
-| Aspetto | Implementazione |
-| --- | --- |
-| Prenotazione | `ExperienceBooking` registrato da `bookExperience` con controllo capienza e blocco doppie prenotazioni; **obbligatoria per ogni utente** |
-| Tipologia | `visitor` per ogni prenotazione; sugli eventi dal vivo Community Chef → `showcooking`, Carismatico → `vip_guest`, Mecenate/opinion leader/chef pro/critico → `popular_jury` |
-| Emissione | **Ogni** prenotazione crea un `EventAccreditation` con QR firmato (`issued`), su tutte le 5 categorie |
-| Sconto premio | Dal livello Ambasciatore del Gusto (sconto 20%) l'importo è calcolato come prezzo pieno − sconto, tracciato in `price_eur`/`discount_eur`/`amount_eur` |
-| QR di presenza | Il QR contiene l'URL `/accredito/<token>`: apre la **conferma della presenza**, nominale e idempotente (`confirmed` + timestamp) |
-| Pagamento | `payment_method` `online` (saldo immediato) o `onsite` (dovuto); dal QR il titolare salda alla presenza con `POST /api/accreditations/pay` |
-| Check-in | Solo a presenza confermata e pagamento registrato, da parte della struttura proprietaria; `collectPayment` incassa all'ingresso (`checked_in`) |
-| Superfici | profilo (QR, stato e importo), scheda ricetta/itinerario (scelta pagamento online/presenza + link QR), dashboard (roster con incasso e check-in) |
-| API | `POST /api/experiences/[id]/book`, `GET /api/accreditations`, `POST /api/accreditations/confirm`, `POST /api/accreditations/pay`, `POST /api/accreditations/[id]/checkin`, `GET /api/venues/[id]/accreditations` |
-| Test | 20 test su tipologie, sconto 20%, prenotazione di votanti/non votanti, pagamento online/alla presenza, token manomesso, conferma e pagamento di terzi, idempotenza, check-in e roster |
 
 ## 4. Test automatici
 
@@ -227,6 +230,27 @@ diritto che si materializza solo con il booking di un evento dal vivo (categoria
 | Bassa | Enforcement privilegi L4 (accrediti evento, priorità degustazioni) | ~0,5 iterazione | Flag su prenotazioni/booking |
 | Bassa | Rate limiting e verifica IP/OTP reale | dipende dall'infra | Middleware + Redis in produzione |
 | Bassa | A/B con assegnazione e metriche per variante | ~1 iterazione | Bucket utente persistito + aggregazione eventi |
+
+---
+
+## 5-bis. Idoneità alla produzione
+
+La revisione tecnica completa è in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).
+Sintesi: copertura funzionale alta, **production readiness ≈ 3,5/10**.
+
+| Priorità | Rischi bloccanti (P0) | Prova |
+| --- | --- | --- |
+| Identità | Utente identificato dall'header `X-User-Id`, senza password né sessione | impersonificazione di `u_carismatico` riuscita |
+| Privacy | `GET /api/auth/users` pubblico con email di tutti gli utenti | 43 utenti restituiti senza auth |
+| Crittografia | Segreto HMAC di default hardcoded | `/api/health` → `using_demo_secret: true` |
+| Pagamenti | "Pagato" è un flag applicativo, nessun PSP/webhook | `service.ts:1066` |
+| Persistenza | JSON riscritto in blocco, nessun lock/transazione | `store.ts` |
+| Migrazioni | Cambio schema ⇒ reset dal seed | probe: 49 → 43 utenti, backup creato solo dalla patch |
+
+Hardening applicato: `/api/health`, header `Referrer-Policy: no-referrer` + `nosniff` +
+`Permissions-Policy`, `poweredByHeader: false`, backup `db.json.bak-*` prima di ogni reset
+di schema. Restano aperti gli 8 rischi P1 (anti-sybil, verifica email, moderazione UGC,
+scadenza token, regolamento del concorso, osservabilità, dipendenze, rate limiting).
 
 ---
 

@@ -65,7 +65,8 @@ POST /api/venues/[id]/qr
 GET  /api/referral/me               GET  /api/referral/leaderboard
 GET  /api/itinerary                 POST /api/recipes (composer B2B completo)
 POST /api/experiences/[id]/book     GET  /api/accreditations
-POST /api/accreditations/confirm    POST /api/accreditations/pay
+GET  /api/health                    POST /api/accreditations/confirm
+POST /api/accreditations/pay
 POST /api/accreditations/[id]/checkin
 GET  /api/venues/[id]/accreditations
 GET  /api/press/kit/[recipeId]?format=md
