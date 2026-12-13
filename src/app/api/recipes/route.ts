@@ -1,6 +1,7 @@
+import { z } from 'zod';
 import { db } from '@/lib/store';
-import { json } from '@/lib/api';
-import { leaderboard } from '@/lib/service';
+import { authUser, json } from '@/lib/api';
+import { createVenueRecipe, leaderboard } from '@/lib/service';
 import type { Province } from '@/lib/types';
 
 export async function GET(req: Request) {
@@ -25,27 +26,45 @@ export async function GET(req: Request) {
   });
 }
 
+const IngredientSchema = z.object({
+  name: z.string().min(2).max(80),
+  producer: z.string().min(2).max(80),
+  certification: z.enum(['DOP', 'IGP', 'DOCG', 'DOC', 'Slow Food', 'Locale']).nullable().default(null),
+  province: z.enum(['PU', 'AN', 'MC', 'FM', 'AP']),
+  quantity: z.string().max(40).optional(),
+});
+
+const RecipeSchema = z.object({
+  venue_id: z.string().min(1),
+  title: z.string().min(5).max(120),
+  story: z.string().max(1500).default(''),
+  mode: z.enum(['contest', 'menu_lab']).default('menu_lab'),
+  origin_town: z.string().max(60).optional(),
+  ingredients: z.array(IngredientSchema).min(1, 'serve almeno un ingrediente'),
+  techniques: z.array(z.string().max(60)).default([]),
+  allergens: z.array(z.string().max(40)).default([]),
+});
+
 export async function POST(req: Request) {
+  const user = authUser(req);
+  if (!user) return json({ ok: false, error: 'registrazione richiesta per pubblicare una ricetta' }, 401);
+  const parsed = RecipeSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return json({ ok: false, error: `dati non validi: ${issue?.path.join('.') ?? 'payload'} — ${issue?.message ?? ''}` }, 400);
+  }
   const state = db();
-  const body = await req.json().catch(() => null);
-  if (!body?.venue_id || !body?.title) return json({ ok: false, error: 'venue_id e title obbligatori' }, 400);
-  const venue = state.venues.find((v) => v.id === body.venue_id);
-  if (!venue) return json({ ok: false, error: 'struttura non trovata' }, 404);
-  const recipe = {
-    id: `r_${Date.now().toString(36)}`,
-    venue_id: body.venue_id,
-    title: body.title,
-    province_origin: venue.province,
-    origin_town: venue.town,
-    mode: (body.mode === 'menu_lab' ? 'menu_lab' : 'contest') as 'contest' | 'menu_lab',
-    story: body.story ?? '',
-    ingredients: Array.isArray(body.ingredients) ? body.ingredients : [],
-    techniques: Array.isArray(body.techniques) ? body.techniques : [],
-    allergens: Array.isArray(body.allergens) ? body.allergens : [],
-    fuori_menu: [] as string[],
-  };
-  state.recipes.push(recipe);
-  const { persistSoon } = await import('@/lib/store');
-  persistSoon(state);
-  return json({ ok: true, recipe }, 201);
+  const result = createVenueRecipe(state, {
+    venueId: parsed.data.venue_id,
+    actorId: user.id,
+    title: parsed.data.title,
+    story: parsed.data.story,
+    mode: parsed.data.mode,
+    originTown: parsed.data.origin_town,
+    ingredients: parsed.data.ingredients,
+    techniques: parsed.data.techniques,
+    allergens: parsed.data.allergens,
+  });
+  if (!result.ok) return json(result, 403);
+  return json({ ok: true, recipe: result.recipe }, 201);
 }

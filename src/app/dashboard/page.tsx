@@ -89,9 +89,20 @@ export default function DashboardPage() {
   const [redeemToken, setRedeemToken] = useState('');
   const [redeemMsg, setRedeemMsg] = useState('');
 
-  // Form nuova ricetta Menu Lab
+  // Composer ricetta B2B completo (§3.1)
   const [newTitle, setNewTitle] = useState('');
   const [newStory, setNewStory] = useState('');
+  const [newMode, setNewMode] = useState<'contest' | 'menu_lab'>('menu_lab');
+  const [newTown, setNewTown] = useState('');
+  const [newIngredients, setNewIngredients] = useState<Array<{
+    name: string;
+    producer: string;
+    certification: string;
+    province: string;
+    quantity: string;
+  }>>([{ name: '', producer: '', certification: 'Locale', province: 'AN', quantity: '' }]);
+  const [newTech, setNewTech] = useState('');
+  const [newAllergens, setNewAllergens] = useState<string[]>([]);
 
   const load = async (vid: string) => {
     const [v, r, u, a] = await Promise.all([
@@ -220,15 +231,41 @@ export default function DashboardPage() {
     }
   };
 
+  const updateIngredient = (idx: number, patch: Partial<(typeof newIngredients)[number]>) =>
+    setNewIngredients((rows) => rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+
   const createRecipe = async () => {
+    setError('');
     try {
       await api('/api/recipes', {
         method: 'POST',
-        body: JSON.stringify({ venue_id: venueId, title: newTitle, story: newStory, mode: 'menu_lab' }),
+        body: JSON.stringify({
+          venue_id: venueId,
+          title: newTitle,
+          story: newStory,
+          mode: newMode,
+          origin_town: newTown || undefined,
+          ingredients: newIngredients
+            .filter((i) => i.name.trim() && i.producer.trim())
+            .map((i) => ({
+              name: i.name,
+              producer: i.producer,
+              certification: i.certification || null,
+              province: i.province,
+              quantity: i.quantity || undefined,
+            })),
+          techniques: newTech.split(',').map((t) => t.trim()).filter(Boolean),
+          allergens: newAllergens,
+        }),
       });
-      setMsg('Ricetta Menu Lab pubblicata per test di mercato.');
+      setMsg(
+        `Ricetta ${newMode === 'contest' ? 'in gara' : 'Menu Lab'} pubblicata con filiera mappata.`,
+      );
       setNewTitle('');
       setNewStory('');
+      setNewTech('');
+      setNewAllergens([]);
+      setNewIngredients([{ name: '', producer: '', certification: 'Locale', province: venue?.province ?? 'AN', quantity: '' }]);
       load(venueId);
     } catch (e) {
       setError((e as Error).message);
@@ -308,21 +345,148 @@ export default function DashboardPage() {
             </div>
 
             <div className="panel">
-              <div className="panel-head"><h3>Nuova ricetta Menu Lab (lean testing)</h3></div>
+              <div className="panel-head"><h3>Composer ricetta e filiera (§3.1)</h3></div>
               <div className="panel-body">
                 <div className="form-grid">
                   <div className="field">
-                    <label htmlFor="new-title">Titolo piatto</label>
-                    <input id="new-title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Es. Tagliatelle al nero di seppia" />
+                    <label htmlFor="new-mode">Modalità</label>
+                    <select id="new-mode" value={newMode} onChange={(e) => setNewMode(e.target.value as 'contest' | 'menu_lab')}>
+                      <option value="menu_lab">Menu Lab (test di mercato)</option>
+                      <option value="contest">In gara nel concorso</option>
+                    </select>
                   </div>
                   <div className="field">
+                    <label htmlFor="new-town">Borgo / località del piatto</label>
+                    <input id="new-town" value={newTown} onChange={(e) => setNewTown(e.target.value)} placeholder={venue?.town ?? 'Es. Treia'} />
+                  </div>
+                  <div className="field full">
+                    <label htmlFor="new-title">Titolo del piatto</label>
+                    <input id="new-title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Es. Tagliatelle al nero di seppia" />
+                  </div>
+                  <div className="field full">
                     <label htmlFor="new-story">Storia del piatto</label>
-                    <input id="new-story" value={newStory} onChange={(e) => setNewStory(e.target.value)} placeholder="Origine e racconto…" />
+                    <textarea id="new-story" value={newStory} onChange={(e) => setNewStory(e.target.value)} placeholder="Origine, territorio, memoria di famiglia…" />
                   </div>
                 </div>
-                <button className="btn small primary" style={{ marginTop: 12 }} disabled={!newTitle.trim()} onClick={createRecipe}>
-                  Pubblica in Menu Lab
+
+                <div style={{ marginTop: 14 }}>
+                  <div style={{ fontSize: 12, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 }}>
+                    Mappatura ingredienti → produttori
+                  </div>
+                  {newIngredients.map((ing, idx) => (
+                    <div className="ingredient-editor" key={idx}>
+                      <input
+                        aria-label={`Nome ingrediente ${idx + 1}`}
+                        value={ing.name}
+                        onChange={(e) => updateIngredient(idx, { name: e.target.value })}
+                        placeholder="Ingrediente"
+                      />
+                      <input
+                        aria-label={`Produttore ${idx + 1}`}
+                        value={ing.producer}
+                        onChange={(e) => updateIngredient(idx, { producer: e.target.value })}
+                        placeholder="Produttore marchigiano"
+                      />
+                      <select
+                        aria-label={`Certificazione ${idx + 1}`}
+                        value={ing.certification}
+                        onChange={(e) => updateIngredient(idx, { certification: e.target.value })}
+                      >
+                        {['DOP', 'IGP', 'DOCG', 'DOC', 'Slow Food', 'Locale'].map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`Provincia ${idx + 1}`}
+                        value={ing.province}
+                        onChange={(e) => updateIngredient(idx, { province: e.target.value })}
+                      >
+                        {['PU', 'AN', 'MC', 'FM', 'AP'].map((pv) => (
+                          <option key={pv} value={pv}>{pv}</option>
+                        ))}
+                      </select>
+                      <input
+                        aria-label={`Quantità ${idx + 1}`}
+                        value={ing.quantity}
+                        onChange={(e) => updateIngredient(idx, { quantity: e.target.value })}
+                        placeholder="300 g"
+                      />
+                      <button
+                        className="btn small"
+                        onClick={() => setNewIngredients((rows) => rows.filter((_, i) => i !== idx))}
+                        disabled={newIngredients.length === 1}
+                      >
+                        Rimuovi
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    className="btn small"
+                    style={{ marginTop: 8 }}
+                    onClick={() =>
+                      setNewIngredients((rows) => [
+                        ...rows,
+                        { name: '', producer: '', certification: 'Locale', province: venue?.province ?? 'AN', quantity: '' },
+                      ])
+                    }
+                  >
+                    + Aggiungi ingrediente
+                  </button>
+                </div>
+
+                <div className="form-grid" style={{ marginTop: 14 }}>
+                  <div className="field full">
+                    <label htmlFor="new-tech">Tecniche di cottura (separate da virgola)</label>
+                    <input
+                      id="new-tech"
+                      value={newTech}
+                      onChange={(e) => setNewTech(e.target.value)}
+                      placeholder="Sfoglatura a mano, Cottura al forno"
+                    />
+                  </div>
+                  <div className="field full">
+                    <label>Allergeni dichiarati</label>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {['Glutine', 'Uovo', 'Latte', 'Pesce', 'Crostacei', 'Frutta a guscio', 'Sedano', 'Soia'].map((a) => (
+                        <label
+                          key={a}
+                          className="check-row"
+                          style={{
+                            border: '1.5px solid var(--ink)',
+                            padding: '6px 10px',
+                            background: newAllergens.includes(a) ? 'var(--yellow)' : '#fff',
+                            fontSize: 12,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={newAllergens.includes(a)}
+                            onChange={() =>
+                              setNewAllergens((cur) => (cur.includes(a) ? cur.filter((x) => x !== a) : [...cur, a]))
+                            }
+                          />
+                          {a}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  className="btn primary"
+                  style={{ marginTop: 14 }}
+                  disabled={
+                    newTitle.trim().length < 5 ||
+                    !newIngredients.some((i) => i.name.trim() && i.producer.trim())
+                  }
+                  onClick={createRecipe}
+                >
+                  Pubblica ricetta con filiera
                 </button>
+                <p style={{ fontSize: 12, fontWeight: 700, marginTop: 8 }}>
+                  Ogni ingrediente richiede un produttore: è la filiera che alimenta schede ricetta,
+                  press kit e valutazioni tecniche.
+                </p>
               </div>
             </div>
 

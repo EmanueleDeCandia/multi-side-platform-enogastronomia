@@ -173,9 +173,21 @@ function StampaInner() {
                     ))}
                   </select>
                 </div>
-                <button className="btn small" disabled={!kitRecipe} onClick={loadKit}>
-                  Genera press kit
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="btn small" disabled={!kitRecipe} onClick={loadKit}>
+                    Genera press kit
+                  </button>
+                  <a
+                    className="btn small primary"
+                    href={kitRecipe ? `/api/press/kit/${kitRecipe}?format=md` : '#'}
+                    aria-disabled={!kitRecipe}
+                    onClick={(e) => {
+                      if (!kitRecipe) e.preventDefault();
+                    }}
+                  >
+                    Scarica dossier (.md)
+                  </a>
+                </div>
                 {kit ? (
                   <pre className="mono" style={{ marginTop: 14, background: 'var(--paper)', border: 'var(--border)', padding: 14, overflowX: 'auto' }}>
                     {JSON.stringify(kit, null, 2)}

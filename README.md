@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 46 test (dominio, referral, sfide, client) con node:test + tsx
+npm test           # 57 test (dominio, referral, sfide, composer, itinerari, client)
 npm run typecheck
 npm run build
 ```
@@ -25,7 +25,7 @@ npm run build
 | Ristoratori / hotel | `/dashboard` | Ricette in gara e Menu Lab, **Sfide di Variazione** con premiazione, inviti VIP nominativi, QR tavolo/camera, riscatto voucher, adozione varianti UGC come fuori-menu, analytics e micro-survey |
 | Votanti / Community Chef | `/`, `/ricetta/[id]`, `/iscriviti`, `/profilo` | Voto, variante Re-Cook, tracker referral, badge, voucher QR, status Community Chef |
 | Opinion leader / stampa / chef pro | `/stampa` | Accreditamento, scheda tecnica ponderata, press kit dinamico, prenotazione tavola stampa, accettazione invito VIP |
-| Organizzatori / territorio | `/`, `/lab` | Esperienze turistiche (5 categorie), feature flag A/B, metriche virali e di redemption |
+| Organizzatori / territorio | `/`, `/itinerario`, `/lab` | Esperienze turistiche (5 categorie), itinerario dinamico dalle ricette votate, feature flag A/B, metriche virali e di redemption |
 | Referral marketing | `/referral`, `/invito/[code]`, `/verifica/[hash]` | Hub referral con link + QR, albero invitati L1/L2, uplink, audit trail, Hall of Fame e certificati verificabili |
 | Scansione on-premise | `/t/[token]`, `/v/[token]` | I QR contengono un URL: voto dal tavolo e riscatto voucher atomico dal lato struttura |
 
@@ -62,6 +62,8 @@ GET  /api/lab/flags                 POST /api/lab/flags
 POST /api/lab/survey                GET  /api/venues/[id]/analytics
 POST /api/venues/[id]/qr
 GET  /api/referral/me               GET  /api/referral/leaderboard
+GET  /api/itinerary                 POST /api/recipes (composer B2B completo)
+GET  /api/press/kit/[recipeId]?format=md
 GET  /api/challenges                POST /api/challenges
 POST /api/challenges/[id]/close
 ```

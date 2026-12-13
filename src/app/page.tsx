@@ -188,6 +188,14 @@ export default function HomePage() {
               filiera, weekend esperienziali, itinerari inter-provinciali ed eventi dal vivo.
             </p>
           </div>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 20 }}>
+            <Link className="btn primary" href="/itinerario">
+              Genera il tuo itinerario <span aria-hidden="true">→</span>
+            </Link>
+            <span style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', alignSelf: 'center' }}>
+              Una tappa per provincia, costruita sulle ricette che hai votato
+            </span>
+          </div>
           <div className="exp-grid">
             {state.experiences.map((e) => (
               <article key={e.id} className="exp-card">

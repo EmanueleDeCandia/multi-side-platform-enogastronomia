@@ -6,9 +6,10 @@ gap trovati su **referral marketing** e **tracciabilità invitanti/invitati**.
 
 Legenda: **I** = implementato e verificato · **P** = parziale (funziona, manca una parte della specifica) · **M** = mancante.
 
-**Sintesi**: 51 requisiti verificati → 36 implementati (71%), 13 parziali (25%), 2 mancanti (4%).
-Avanzamento ponderato (parziali al 50%): **83%**. Le 2 lacune residue sono concentrate
-in: showcooking/giurie popolari e itinerari generati dinamicamente.
+**Sintesi**: 51 requisiti verificati → 39 implementati (76%), 11 parziali (22%), 1 mancante (2%).
+Avanzamento ponderato (parziali al 50%): **87%**. L'unica lacuna residua è
+showcooking/giurie popolari; i parziali sono rifiniture (upload file, export avanzati,
+A/B con metriche, infrastruttura Postgres/Redis).
 
 ---
 
@@ -55,7 +56,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 ### §3 Motore B2B
 | # | Requisito | Stato | Evidenza / nota |
 | --- | --- | --- | --- |
-| 2 | Composer ricetta + filiera ingredienti (form strutturato B2B) | **P** | La dashboard pubblica solo titolo/storia in Menu Lab; la mappatura ingredienti→produttori esiste nel modello e nel seed, non ancora come form completo |
+| 2 | Composer ricetta + filiera ingredienti (form strutturato B2B) | **I** | Form completo in `/dashboard` (modalità, borgo, storia, righe ingrediente con produttore/certificazione/provincia/quantità, tecniche, allergeni) + `POST /api/recipes` validato con zod e ownership |
 | 3 | Modalità Menu Lab | **I** | `mode: menu_lab`, form in `/dashboard`, filtro nell'explorer |
 | 4 | Inviti VIP nominativi con attribution | **I** | `/api/invites/vip`, pannello dashboard, token firmato |
 | 5 | Degustazione tecnica + valutazione certificata dopo accettazione | **I** | `/api/invites/accept`, `/api/press/booking`, `/api/press/evaluate` |
@@ -103,7 +104,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | 35 | Accreditamento verificato | **I** | `/stampa`, `/api/press/accredit` |
 | 36 | Doppia origine (spontanea / invito) | **I** | Registrazione libera o token invito VIP |
 | 37 | Scheda tecnica ponderata (25/25/20/15/15) | **I** | `weightedTechnicalScore` + slider in `/stampa` |
-| 38 | Press kit dinamici | **P** | Dossier JSON con filiera ed engagement; manca l'export scaricabile (PDF/ZIP) |
+| 38 | Press kit dinamici | **I** | Dossier JSON + export Markdown scaricabile (`?format=md`) con storia, filiera, engagement, varianti e valutazioni |
 | 39 | Prenotazione tavole stampa | **I** | `/api/press/booking` |
 
 ### §7 Funnel turistico
@@ -111,7 +112,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | --- | --- | --- | --- |
 | 40 | 5 categorie di esperienze | **I** | `exp_1…exp_5` in seed, sezione home |
 | 41 | Riscatto voucher sulle esperienze | **P** | Voucher emessi e riscattabili in struttura; manca l'applicazione al checkout esperienza |
-| 42 | Itinerari generati dalle ricette votate | **M** | Non implementato (esiste l'esperienza categoria 4 statica) |
+| 42 | Itinerari generati dalle ricette votate | **I** | `buildItinerary` + `/api/itinerary` + pagina `/itinerario`: una tappa per provincia votata, esperienze collegate, totale prezzo, fallback dalla classifica |
 
 ### §8 Laboratorio Lean Startup
 | # | Requisito | Stato | Evidenza |
@@ -148,9 +149,17 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 | Premiazione | adozione fuori-menu, menzione dell'autore, badge `CHALLENGE_WINNER` ("Migliore Variante"), XP |
 | Test | 12 nuovi test (lancio, autorizzazioni, partecipazione, chiusura, forzatura vincitrice, errori) |
 
+## 3-bis. Composer B2B, itinerari e press kit — implementati in questa iterazione
+
+| Requisito | Cosa è stato fatto |
+| --- | --- |
+| §3.1 Composer ricetta + filiera | `createVenueRecipe` con validazione (ownership, titolo, almeno un ingrediente con produttore), ingredienti mappati su certificazione e provincia, tecniche e allergeni; form strutturato in dashboard con righe ingrediente e chips allergeni; `POST /api/recipes` con schema zod e 403 per strutture non proprietarie |
+| §7 Itinerario dinamico (categoria 4) | `buildItinerary` genera una tappa per provincia dalle ricette votate (ordine di scoperta), collega l'esperienza prenotabile, calcola il totale e ricade sulla classifica se l'utente non ha voti; API `/api/itinerary`, pagina `/itinerario` con prenotazione per tappa, CTA in home e profilo |
+| §6 Press kit scaricabile | `pressKitMarkdown` produce il dossier completo (storia, filiera, tecniche, allergeni, engagement, varianti UGC anche adottate, valutazioni tecniche); endpoint con `Content-Disposition` e pulsante "Scarica dossier (.md)" in `/stampa` |
+
 ## 4. Test automatici
 
-`npm test` → **46/46 verdi**, `npm run build` e `npm run typecheck` puliti.
+`npm test` → **57/57 verdi**, `npm run build` e `npm run typecheck` puliti.
 
 | Area | Test |
 | --- | --- |
@@ -161,6 +170,9 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 | UGC | creazione, diff, adozione fuori-menu, Community Chef |
 | Voucher | riscatto atomico, doppio uso, token manomesso, voucher di circuito, struttura votata |
 | Sfide di Variazione | lancio, autorizzazioni, partecipazione vincolata, premiazione, adozione, badge |
+| Composer B2B | ownership, ingredienti senza produttore, titolo corto, filiera preservata, visibilità struttura |
+| Itinerario | tappe per provincia senza duplicati, esperienze collegate, somma prezzi, fallback classifica |
+| Press kit | contenuti del dossier, varianti adottate con autore, ricetta inesistente |
 | Anti-frode | voto unico, auto-referral, max 3 account per dispositivo |
 | Client | storage bloccato nell'iframe, retry su 401, propagazione errori |
 
@@ -170,10 +182,9 @@ che entra nel fuori-menu con menzione dell'autore e badge.
 
 | Priorità | Lacuna | Sforzo | Proposta |
 | --- | --- | --- | --- |
-| Alta | **Composer ricetta B2B completo** (ingredienti → produttore, tecniche, allergeni) | ~1 iterazione | Form strutturato con righe ingrediente e catalogo produttori |
+| Alta | **Showcooking e giurie popolari** (accrediti evento per Community Chef/Carismatici) | ~1 iterazione | Accreditamento evento con QR, elenco giurie popolari, check-in |
 | Media | **Upload file** foto/video con storage S3-compatibile | dipende dall'harness | Oggi media URL; predisposto il campo `media_urls` |
-| Media | **Itinerari dinamici** dalle ricette votate | ~0,5 iterazione | Endpoint che ordina tappe per provincia votata e collega le esperienze |
-| Media | **Press kit scaricabile** (PDF/ZIP) | ~0,5 iterazione | Generazione dossier con HTML→PDF o archivio |
+| Media | **Profilo pubblico Community Chef** e menzione autore in scheda struttura | ~0,5 iterazione | Pagina `/chef/[id]` + citazione nominativa nel fuori-menu |
 | Bassa | Enforcement privilegi L4 (accrediti evento, priorità degustazioni) | ~0,5 iterazione | Flag su prenotazioni/booking |
 | Bassa | Rate limiting e verifica IP/OTP reale | dipende dall'infra | Middleware + Redis in produzione |
 | Bassa | A/B con assegnazione e metriche per variante | ~1 iterazione | Bucket utente persistito + aggregazione eventi |

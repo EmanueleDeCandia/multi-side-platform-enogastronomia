@@ -757,3 +757,215 @@ export function closeChallenge(
   persistSoon(state);
   return { ok: true as const, challenge, winner, author, badge };
 }
+
+// ── Composer ricetta B2B: sottomissione strutturata (§3.1) ──────────────────
+
+export interface RecipeSubmission {
+  venueId: string;
+  actorId: string;
+  title: string;
+  story: string;
+  mode: 'contest' | 'menu_lab';
+  originTown?: string;
+  ingredients: Array<{
+    name: string;
+    producer: string;
+    certification: 'DOP' | 'IGP' | 'DOCG' | 'DOC' | 'Slow Food' | 'Locale' | null;
+    province: 'PU' | 'AN' | 'MC' | 'FM' | 'AP';
+    quantity?: string;
+  }>;
+  techniques: string[];
+  allergens: string[];
+}
+
+export function createVenueRecipe(
+  state: DbState,
+  input: RecipeSubmission,
+): { ok: boolean; reason?: string; recipe?: Recipe } {
+  const venue = state.venues.find((v) => v.id === input.venueId);
+  if (!venue) return { ok: false, reason: 'struttura non trovata' };
+  const actor = state.users.find((u) => u.id === input.actorId);
+  if (!actor) return { ok: false, reason: 'utente non trovato' };
+  if (venue.owner_user_id !== actor.id && actor.role !== 'admin') {
+    return { ok: false, reason: 'solo la struttura proprietaria può pubblicare ricette' };
+  }
+  if (input.title.trim().length < 5) return { ok: false, reason: 'titolo troppo corto (min. 5 caratteri)' };
+  const ingredients = input.ingredients
+    .map((i) => ({ ...i, name: i.name.trim(), producer: i.producer.trim() }))
+    .filter((i) => i.name.length >= 2);
+  if (ingredients.length === 0) {
+    return { ok: false, reason: 'serve almeno un ingrediente con il produttore mappato' };
+  }
+  const unmapped = ingredients.find((i) => i.producer.length === 0);
+  if (unmapped) return { ok: false, reason: `produttore mancante per «${unmapped.name}»` };
+
+  const recipe: Recipe = {
+    id: newId('r'),
+    venue_id: venue.id,
+    title: input.title.trim(),
+    province_origin: venue.province,
+    origin_town: (input.originTown ?? venue.town).trim(),
+    mode: input.mode,
+    story: input.story.trim(),
+    ingredients,
+    techniques: input.techniques.map((t) => t.trim()).filter(Boolean),
+    allergens: input.allergens,
+    fuori_menu: [],
+  };
+  state.recipes.push(recipe);
+  venue.visibility_score = Math.min(100, venue.visibility_score + 2);
+  persistSoon(state);
+  return { ok: true, recipe };
+}
+
+// ── Itinerario dinamico dalle ricette votate (§7, categoria 4) ──────────────
+
+export const EXPERIENCE_CATEGORY_LABELS: Record<number, string> = {
+  1: 'Cooking class',
+  2: 'Tour della filiera',
+  3: 'Weekend esperienziale',
+  4: 'Itinerario inter-provinciale',
+  5: 'Evento dal vivo',
+};
+
+export interface ItineraryStop {
+  order: number;
+  province: string;
+  venue: { id: string; name: string; town: string; type: string } | null;
+  recipe: { id: string; title: string; province_origin: string; origin_town: string };
+  experience: { id: string; title: string; category: number; price_eur: number; booked: number; capacity: number } | null;
+}
+
+export function buildItinerary(state: DbState, userId?: string) {
+  const userVotes = userId ? state.votes.filter((v) => v.user_id === userId) : [];
+  const votedRecipeIds = [...new Set(userVotes.map((v) => v.recipe_id))];
+
+  // Base: ricette votate dall'utente (le più recenti prima). Senza voti si parte
+  // dalla vetta della classifica, così l'itinerario è sempre proponibile.
+  const baseRecipes = votedRecipeIds.length
+    ? votedRecipeIds
+        .map((id) => state.recipes.find((r) => r.id === id))
+        .filter((r): r is Recipe => Boolean(r))
+        .reverse()
+    : leaderboard(state).slice(0, 3).map((r) => r.recipe);
+
+  // Un solo stop per provincia, nell'ordine di scoperta delle ricette votate.
+  const seenProvinces = new Set<string>();
+  const chosen: Recipe[] = [];
+  for (const r of baseRecipes) {
+    if (seenProvinces.has(r.province_origin)) continue;
+    seenProvinces.add(r.province_origin);
+    chosen.push(r);
+  }
+
+  const stops: ItineraryStop[] = chosen.map((recipe, idx) => {
+    const venue = state.venues.find((v) => v.id === recipe.venue_id) ?? null;
+    const linked = state.experiences.find(
+      (e) => e.linked_recipe_ids.includes(recipe.id) && e.booked < e.capacity,
+    ) ?? state.experiences.find((e) => e.linked_recipe_ids.includes(recipe.id)) ?? null;
+    return {
+      order: idx + 1,
+      province: recipe.province_origin,
+      venue: venue ? { id: venue.id, name: venue.name, town: venue.town, type: venue.type } : null,
+      recipe: {
+        id: recipe.id,
+        title: recipe.title,
+        province_origin: recipe.province_origin,
+        origin_town: recipe.origin_town,
+      },
+      experience: linked
+        ? {
+            id: linked.id,
+            title: linked.title,
+            category: linked.category,
+            price_eur: linked.price_eur,
+            booked: linked.booked,
+            capacity: linked.capacity,
+          }
+        : null,
+    };
+  });
+
+  return {
+    generated_from: votedRecipeIds.length ? 'voted_recipes' : 'leaderboard',
+    votedRecipes: votedRecipeIds.length,
+    provincesCovered: [...new Set(stops.map((s) => s.province))],
+    stops,
+    totalPrice: stops.reduce((sum, s) => sum + (s.experience?.price_eur ?? 0), 0),
+  };
+}
+
+// ── Press kit scaricabile (§6) ───────────────────────────────────────────────
+
+export function pressKitMarkdown(state: DbState, recipeId: string): string | null {
+  const recipe = state.recipes.find((r) => r.id === recipeId);
+  if (!recipe) return null;
+  const venue = state.venues.find((v) => v.id === recipe.venue_id) ?? null;
+  const scores = recipeScores(state, recipeId);
+  const variations = state.ugcVariations.filter((u) => u.base_recipe_id === recipeId);
+  const evaluations = state.evaluations.filter((e) => e.recipe_id === recipeId);
+
+  const lines: string[] = [
+    `# Press kit — ${recipe.title}`,
+    '',
+    `**Origine**: ${recipe.origin_town} (${recipe.province_origin})  `,
+    `**Struttura**: ${venue ? `${venue.name} · ${venue.town} (${venue.type})` : 'n/d'}  `,
+    `**Modalità**: ${recipe.mode === 'contest' ? 'Concorso' : 'Menu Lab'}  `,
+    `**Generato**: ${new Date().toISOString()}`,
+    '',
+    '## Storia del piatto',
+    '',
+    recipe.story,
+    '',
+    '## Filiera e tracciabilità dei produttori',
+    '',
+    '| Ingrediente | Produttore | Certificazione | Provincia |',
+    '| --- | --- | --- | --- |',
+    ...recipe.ingredients.map(
+      (i) => `| ${i.name}${i.quantity ? ` (${i.quantity})` : ''} | ${i.producer} | ${i.certification ?? '—'} | ${i.province} |`,
+    ),
+    '',
+    '## Tecniche',
+    '',
+    recipe.techniques.map((t) => `- ${t}`).join('\n'),
+    '',
+    '## Allergeni',
+    '',
+    recipe.allergens.length ? recipe.allergens.join(', ') : 'Nessuno dichiarato',
+    '',
+    '## Dati di engagement',
+    '',
+    `- Voti giuria popolare: **${scores.votes}**`,
+    `- Punteggio medio giuria tecnica: **${scores.technicalAvg || 'n/d'}**`,
+    `- Varianti Re-Cook (UGC): **${scores.ugcCount}** (${scores.ugcLikes} apprezzamenti)`,
+    `- Endorsement VIP/Chef: **${scores.vipEndorsements}**`,
+    `- Punteggio composto: **${scores.composite}**`,
+    '',
+    '## Varianti della community',
+    '',
+    variations.length
+      ? variations
+          .map((u) => {
+            const author = state.users.find((x) => x.id === u.author_user_id);
+            return `- **${u.title}** — di ${author?.name ?? 'utente'} (${u.likes} like)${u.adopted_by_venue ? ' · adottata fuori-menu' : ''}`;
+          })
+          .join('\n')
+      : 'Nessuna variante pubblicata.',
+    '',
+    '## Valutazioni tecniche',
+    '',
+    evaluations.length
+      ? evaluations
+          .map((e) => {
+            const ev = state.users.find((u) => u.id === e.evaluator_id);
+            return `- ${ev?.name ?? 'Valutatore'} (${ev?.role.replace('_', ' ') ?? '—'}): **${e.weighted_score}/100** — ${e.note}`;
+          })
+          .join('\n')
+      : 'Nessuna valutazione registrata.',
+    '',
+    '---',
+    '',
+    'Marche in Tavola — Concorso Enogastronomico Regionale · dossier generato automaticamente dalla piattaforma.',
+  ];
+  return lines.join('\n');
+}

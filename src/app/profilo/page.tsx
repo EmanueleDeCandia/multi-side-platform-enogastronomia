@@ -221,6 +221,7 @@ export default function ProfilePage() {
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <Link className="btn small" href="/#ricette">Vota una ricetta</Link>
                 <Link className="btn small" href="/#esperienze">Prenota un\u2019esperienza</Link>
+                <Link className="btn small" href="/itinerario">Genera il tuo itinerario</Link>
                 <Link className="btn small" href="/stampa">Sei stampa o chef? Accreditati</Link>
               </div>
             </div>
