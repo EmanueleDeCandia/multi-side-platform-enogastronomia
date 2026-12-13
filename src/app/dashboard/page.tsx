@@ -1,0 +1,379 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { api } from '@/lib/client';
+import QrCode from '@/components/QrCode';
+
+interface Venue {
+  id: string;
+  name: string;
+  type: string;
+  province: string;
+  town: string;
+  visibility_score: number;
+}
+
+interface Recipe {
+  id: string;
+  title: string;
+  venue_id: string;
+  mode: string;
+}
+
+interface Ugc {
+  id: string;
+  title: string;
+  base_recipe_id: string;
+  adopted_by_venue: boolean;
+  author: { name: string } | null;
+}
+
+interface Analytics {
+  recipes: number;
+  votes: number;
+  ugcVariations: number;
+  ugcAdopted: number;
+  evaluations: number;
+  technicalAvg: number;
+  kFactor: number;
+  surveys: number;
+  surveyAnswers: Array<{ question: string; answer: string }>;
+  visibilityScore: number;
+}
+
+export default function DashboardPage() {
+  const [venues, setVenues] = useState<Venue[]>([]);
+  const [venueId, setVenueId] = useState('');
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [ugc, setUgc] = useState<Ugc[]>([]);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  // Form invito VIP
+  const [vipEmail, setVipEmail] = useState('');
+  const [vipName, setVipName] = useState('');
+  const [vipRole, setVipRole] = useState('opinion_leader');
+  const [vipLink, setVipLink] = useState('');
+
+  // Form QR tavolo
+  const [qrLabel, setQrLabel] = useState('Tavolo 1');
+  const [qrRecipe, setQrRecipe] = useState('');
+  const [qrToken, setQrToken] = useState('');
+
+  // Form riscatto voucher
+  const [redeemToken, setRedeemToken] = useState('');
+  const [redeemMsg, setRedeemMsg] = useState('');
+
+  // Form nuova ricetta Menu Lab
+  const [newTitle, setNewTitle] = useState('');
+  const [newStory, setNewStory] = useState('');
+
+  const load = async (vid: string) => {
+    const [v, r, u, a] = await Promise.all([
+      api<{ venues: Venue[] }>('/api/venues').catch(() => ({ venues: [] as Venue[] })),
+      api<{ recipes: Recipe[] }>('/api/recipes').catch(() => ({ recipes: [] as Recipe[] })),
+      api<{ variations: Ugc[] }>('/api/ugc').catch(() => ({ variations: [] as Ugc[] })),
+      api<{ analytics: Analytics }>(`/api/venues/${vid}/analytics`).catch(() => ({ analytics: null as unknown as Analytics })),
+    ]);
+    setVenues(v.venues);
+    const mine = r.recipes.filter((x) => x.venue_id === vid);
+    setRecipes(mine);
+    setUgc(u.variations.filter((x) => mine.some((m) => m.id === x.base_recipe_id)));
+    setAnalytics(a.analytics);
+  };
+
+  useEffect(() => {
+    api<{ venues: Venue[] }>('/api/venues')
+      .then((d) => {
+        setVenues(d.venues);
+        if (d.venues.length) {
+          setVenueId(d.venues[0].id);
+          load(d.venues[0].id);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const changeVenue = (vid: string) => {
+    setVenueId(vid);
+    load(vid);
+  };
+
+  const createVip = async () => {
+    setError('');
+    try {
+      const d = await api<{ link: string }>('/api/invites/vip', {
+        method: 'POST',
+        body: JSON.stringify({
+          sender_kind: 'venue',
+          venue_id: venueId,
+          invitee_email: vipEmail,
+          invitee_name: vipName,
+          target_role: vipRole,
+        }),
+      });
+      setVipLink(d.link);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const createQr = async () => {
+    try {
+      const d = await api<{ qr: { token: string } }>('/api/venues/' + venueId + '/qr', {
+        method: 'POST',
+        body: JSON.stringify({ label: qrLabel, recipe_id: qrRecipe || undefined }),
+      });
+      setQrToken(d.qr.token);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const redeem = async () => {
+    setRedeemMsg('');
+    try {
+      await api('/api/vouchers/redeem', {
+        method: 'POST',
+        body: JSON.stringify({ qr_token: redeemToken, venue_id: venueId }),
+      });
+      setRedeemMsg('Voucher riscattato con successo. Il riscatto è atomico: non può essere ripetuto.');
+    } catch (e) {
+      setRedeemMsg(`Riscatto rifiutato: ${(e as Error).message}`);
+    }
+  };
+
+  const adopt = async (id: string) => {
+    try {
+      await api(`/api/ugc/${id}/adopt`, { method: 'POST', body: JSON.stringify({ venue_id: venueId }) });
+      setMsg('Variante adottata come fuori-menu.');
+      load(venueId);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const createRecipe = async () => {
+    try {
+      await api('/api/recipes', {
+        method: 'POST',
+        body: JSON.stringify({ venue_id: venueId, title: newTitle, story: newStory, mode: 'menu_lab' }),
+      });
+      setMsg('Ricetta Menu Lab pubblicata per test di mercato.');
+      setNewTitle('');
+      setNewStory('');
+      load(venueId);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const venue = venues.find((v) => v.id === venueId);
+
+  return (
+    <section className="section">
+      <div className="wrap">
+        <div className="section-head">
+          <span className="tag">B2B Growth Tools</span>
+          <h2>Dashboard strutture</h2>
+          <p>
+            Ricette in gara e Menu Lab, inviti VIP nominativi, QR da tavolo, riscatto
+            voucher e approvazione varianti UGC come fuori-menu.
+          </p>
+        </div>
+
+        <div className="filters">
+          <label style={{ fontWeight: 900, fontSize: 12, textTransform: 'uppercase' }} htmlFor="venue-select">
+            Struttura
+          </label>
+          <select id="venue-select" value={venueId} onChange={(e) => changeVenue(e.target.value)}>
+            {venues.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name} — {v.town} ({v.province})
+              </option>
+            ))}
+          </select>
+          {venue ? (
+            <span style={{ fontWeight: 800, fontSize: 12, textTransform: 'uppercase' }}>
+              {venue.type} · Visibilità {venue.visibility_score}/100
+            </span>
+          ) : null}
+        </div>
+
+        {msg ? <div className="notice ok">{msg}</div> : null}
+        {error ? <div className="notice err">{error}</div> : null}
+
+        {analytics ? (
+          <div className="kv" style={{ marginBottom: 24 }}>
+            <div className="kv-box"><b>{analytics.recipes}</b><span>Ricette</span></div>
+            <div className="kv-box"><b>{analytics.votes}</b><span>Voti</span></div>
+            <div className="kv-box"><b>{analytics.ugcVariations}</b><span>Varianti UGC</span></div>
+            <div className="kv-box"><b>{analytics.ugcAdopted}</b><span>Fuori-menu adottati</span></div>
+            <div className="kv-box"><b>{analytics.technicalAvg || '—'}</b><span>Media tecnica</span></div>
+            <div className="kv-box"><b>{analytics.kFactor}</b><span>K-factor</span></div>
+            <div className="kv-box"><b>{analytics.surveys}</b><span>Risposte survey</span></div>
+          </div>
+        ) : null}
+
+        <div className="two-col">
+          <div>
+            <div className="panel">
+              <div className="panel-head"><h3>Le tue ricette</h3></div>
+              <div className="panel-body">
+                {recipes.map((r) => (
+                  <div key={r.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderBottom: '1.5px solid var(--paper-2)', flexWrap: 'wrap' }}>
+                    <b style={{ flex: 1, minWidth: 180 }}>{r.title}</b>
+                    <span className={`mode-tag ${r.mode === 'contest' ? 'mode-contest' : 'mode-menu_lab'}`}>
+                      {r.mode === 'contest' ? 'Concorso' : 'Menu Lab'}
+                    </span>
+                    <Link className="btn small" href={`/ricetta/${r.id}`}>Apri scheda</Link>
+                  </div>
+                ))}
+                {recipes.length === 0 ? <div className="empty">Nessuna ricetta per questa struttura</div> : null}
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-head"><h3>Nuova ricetta Menu Lab (lean testing)</h3></div>
+              <div className="panel-body">
+                <div className="form-grid">
+                  <div className="field">
+                    <label htmlFor="new-title">Titolo piatto</label>
+                    <input id="new-title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Es. Tagliatelle al nero di seppia" />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-story">Storia del piatto</label>
+                    <input id="new-story" value={newStory} onChange={(e) => setNewStory(e.target.value)} placeholder="Origine e racconto…" />
+                  </div>
+                </div>
+                <button className="btn small primary" style={{ marginTop: 12 }} disabled={!newTitle.trim()} onClick={createRecipe}>
+                  Pubblica in Menu Lab
+                </button>
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-head"><h3>Varianti UGC da approvare (fuori-menu)</h3></div>
+              <div className="panel-body">
+                {ugc.length === 0 ? (
+                  <div className="empty">Nessuna variante sulle tue ricette</div>
+                ) : (
+                  ugc.map((u) => (
+                    <div key={u.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderBottom: '1.5px solid var(--paper-2)', flexWrap: 'wrap' }}>
+                      <div style={{ flex: 1, minWidth: 220 }}>
+                        <b>{u.title}</b>
+                        <div style={{ fontSize: 12, fontWeight: 700 }}>di {u.author?.name ?? 'Utente'}</div>
+                      </div>
+                      {u.adopted_by_venue ? (
+                        <span className="adopted-tag">Adottata</span>
+                      ) : (
+                        <button className="btn small" onClick={() => adopt(u.id)}>Adotta come fuori-menu</button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {analytics && analytics.surveyAnswers.length > 0 ? (
+              <div className="panel">
+                <div className="panel-head"><h3>Marketing research (micro-survey)</h3></div>
+                <div className="panel-body">
+                  <table className="table">
+                    <thead><tr><th>Domanda</th><th>Risposta</th></tr></thead>
+                    <tbody>
+                      {analytics.surveyAnswers.map((s, i) => (
+                        <tr key={i}><td>{s.question}</td><td>{s.answer}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <div className="panel">
+              <div className="panel-head"><h3>Invito VIP nominativo</h3></div>
+              <div className="panel-body">
+                <div className="form-grid">
+                  <div className="field">
+                    <label htmlFor="vip-name">Nome opinion leader / chef</label>
+                    <input id="vip-name" value={vipName} onChange={(e) => setVipName(e.target.value)} placeholder="Es. Valentina Ricci" />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="vip-email">Email</label>
+                    <input id="vip-email" type="email" value={vipEmail} onChange={(e) => setVipEmail(e.target.value)} placeholder="nome@testata.it" />
+                  </div>
+                  <div className="field full">
+                    <label htmlFor="vip-role">Ruolo atteso</label>
+                    <select id="vip-role" value={vipRole} onChange={(e) => setVipRole(e.target.value)}>
+                      <option value="opinion_leader">Opinion Leader</option>
+                      <option value="pro_chef">Chef professionista</option>
+                      <option value="press_critic">Critico / stampa</option>
+                    </select>
+                  </div>
+                </div>
+                <button className="btn small primary" style={{ marginTop: 12 }} disabled={!vipEmail.trim()} onClick={createVip}>
+                  Genera invito ufficiale
+                </button>
+                {vipLink ? (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="mono">{vipLink}</div>
+                    <p style={{ fontSize: 12, fontWeight: 600 }}>Link con token firmato: all\u2019accettazione il VIP può valutare e prenotare la degustazione.</p>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-head"><h3>QR da tavolo / camera</h3></div>
+              <div className="panel-body">
+                <div className="form-grid">
+                  <div className="field">
+                    <label htmlFor="qr-label">Etichetta</label>
+                    <input id="qr-label" value={qrLabel} onChange={(e) => setQrLabel(e.target.value)} placeholder="Tavolo 12" />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="qr-recipe">Ricetta collegata</label>
+                    <select id="qr-recipe" value={qrRecipe} onChange={(e) => setQrRecipe(e.target.value)}>
+                      <option value="">Tutte le ricette</option>
+                      {recipes.map((r) => (
+                        <option key={r.id} value={r.id}>{r.title}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <button className="btn small" style={{ marginTop: 12 }} onClick={createQr}>
+                  Genera QR univoco
+                </button>
+                {qrToken ? (
+                  <div style={{ marginTop: 16, textAlign: 'center' }}>
+                    <QrCode value={qrToken} size={150} label={qrLabel} />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-head"><h3>Valida voucher cliente (scanner)</h3></div>
+              <div className="panel-body">
+                <div className="field">
+                  <label htmlFor="redeem">Token QR del voucher</label>
+                  <input id="redeem" value={redeemToken} onChange={(e) => setRedeemToken(e.target.value)} placeholder="Incolla il token letto dal QR" />
+                </div>
+                <button className="btn small primary" style={{ marginTop: 12 }} disabled={!redeemToken.trim()} onClick={redeem}>
+                  Riscatta voucher
+                </button>
+                {redeemMsg ? <div className="notice info" style={{ marginTop: 12 }}>{redeemMsg}</div> : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

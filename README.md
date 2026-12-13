@@ -1,0 +1,86 @@
+# Marche in Tavola — Piattaforma Multi-Sided MarTech per l'Enogastronomia delle Marche
+
+Implementazione della piattaforma descritta in
+`system_instruction_e_agent_skill_piattaforma_concorsi_enogastronomici_marche.md`.
+
+Stack: **Next.js 15 (App Router) + React 19 + TypeScript**, validazione `zod`,
+QR generati con `qrcode`, persistenza su file JSON (`data/db.json`) con seed
+applicato al primo avvio. In produzione il layer di persistenza è sostituibile
+con PostgreSQL + Redis (specifica §10.1).
+
+## Avvio
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npm test           # 15 test di dominio (node:test + tsx)
+npm run typecheck
+npm run build
+```
+
+## Ecosistema a 4 lati
+
+| Lato | Superficie | Cosa fa |
+| --- | --- | --- |
+| Ristoratori / hotel | `/dashboard` | Ricette in gara e Menu Lab, inviti VIP nominativi, QR tavolo/camera, riscatto voucher, adozione varianti UGC come fuori-menu, analytics e micro-survey |
+| Votanti / Community Chef | `/`, `/ricetta/[id]`, `/iscriviti`, `/profilo` | Voto, variante Re-Cook, tracker referral, badge, voucher QR, status Community Chef |
+| Opinion leader / stampa / chef pro | `/stampa` | Accreditamento, scheda tecnica ponderata, press kit dinamico, prenotazione tavola stampa, accettazione invito VIP |
+| Organizzatori / territorio | `/`, `/lab` | Esperienze turistiche (5 categorie), feature flag A/B, metriche virali e di redemption |
+
+## Modello di dominio
+
+- **Referral multi-livello** — `pending` → `validated` al primo voto/UGC
+  dell'invitato; conteggio diretto (L1–L3) e di secondo livello (L4).
+- **Tier**: Votante Attivo (1 voto), Ambasciatore del Gusto (5 diretti),
+  Mecenate del Territorio (10 diretti), Carismatico del Gusto (≥3 referral di
+  2° livello validati **oppure** Opinion Leader / Chef pro / critico in rete).
+- **Voucher**: sconto 20% (L2) e pernottamento gratuito (L3), erogati una sola
+  volta per soglia, token QR firmati HMAC, **riscatto atomico** e
+  non duplicabile.
+- **Punteggio composto**: `voti×1 + varianti UGC×5 + like UGC×0.5 +
+  endorsement VIP×10 + media tecnica×0.5`.
+- **Valutazione tecnica ponderata**: territoriale 0.25, materie prime 0.25,
+  tecnica 0.20, equilibrio 0.15, innovazione 0.15.
+- **Anti-frode**: voto unico per ricetta, auto-referral bloccato, massimo 3
+  account per dispositivo, token con firma e scadenza.
+
+## API principali
+
+```
+POST /api/vote                      POST /api/auth/register
+GET  /api/referral/me               GET  /api/vouchers/me
+POST /api/vouchers/redeem           POST /api/ugc
+POST /api/ugc/[id]/adopt            POST /api/ugc/[id]/like
+POST /api/invites/vip               POST /api/invites/accept
+POST /api/press/accredit            POST /api/press/evaluate
+GET  /api/press/kit/[recipeId]      POST /api/press/booking
+GET  /api/experiences               POST /api/experiences/[id]/book
+GET  /api/leaderboard               GET  /api/stats
+GET  /api/lab/flags                 POST /api/lab/flags
+POST /api/lab/survey                GET  /api/venues/[id]/analytics
+POST /api/venues/[id]/qr
+```
+
+## Dati seed
+
+12 ricette identitarie su tutte e 5 le province (PU, AN, MC, FM, AP), 6
+strutture, utenti demo per ogni ruolo e tier, grafo referral con edge validati,
+badge, voucher, varianti UGC, valutazioni tecniche, 5 esperienze turistiche e 24
+ingredienti storici per la timeline 1987–2025.
+
+Il selettore "Utente demo" nell'header cambia identità (`X-User-Id`), così ogni
+lato dell'ecosistema è esplorabile senza login reale.
+
+## Design
+
+Riferimenti visivi (vedi `src/app/globals.css`):
+
+1. **Tavola ingredienti per periodo storico** — fascia verde oliva, slider
+   temporale blu con pillole bianche, mosaico denso di tile con dimensione
+   proporzionale alla rarità del presidio.
+2. **Fever secret social network** — barre statistiche orizzontali con numeri
+   enormi, label micro in maiuscolo, bordi neri netti, pannello laterale con
+   freccia e claim.
+
+Vincolo rispettato: **nessuna emoji e nessuna iconografia "masseria"** — solo
+geometria tipografica, colore pieno e bordi netti.

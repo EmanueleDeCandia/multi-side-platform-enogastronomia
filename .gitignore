@@ -1,0 +1,17 @@
+# dipendenze
+node_modules/
+
+# build Next.js
+.next/
+out/
+build/
+next-env.d.ts
+tsconfig.tsbuildinfo
+
+# stato runtime generato (seed applicato al primo avvio)
+data/
+
+# log e OS
+*.log
+.DS_Store
+.env*.local

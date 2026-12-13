@@ -1,0 +1,453 @@
+// ── Seed data — 12 ricette identitarie marchigiane (§9), strutture nelle 5
+// province, utenti test per ogni livello (incluso Carismatico del Gusto e
+// Community Chef), esperienze turistiche, ingredienti per periodo storico.
+
+import type { DbState, Recipe, TimelineIngredient, User } from './types';
+import { signToken, newId } from './domain';
+
+const NOW = '2025-11-01T10:00:00.000Z';
+
+function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
+  return {
+    referral_code: partial.id.replace('u_', '').toUpperCase().slice(0, 6),
+    xp_points: 0,
+    status_tier: null,
+    device_id: `dev_${partial.id}`,
+    email_verified: true,
+    created_at: NOW,
+    ...partial,
+  } as User;
+}
+
+export function buildSeed(): DbState {
+  const users: User[] = [
+    user({ id: 'u_admin', name: 'Redazione Marche in Tavola', email: 'admin@marcheintavola.it', role: 'admin', xp_points: 500 }),
+    user({ id: 'u_ristoratore', name: 'Chef Marco Bellini', email: 'marco@osteria-bellini.it', role: 'restaurateur', xp_points: 320 }),
+    user({ id: 'u_hotel', name: 'Giulia Ferretti', email: 'giulia@hotel-conero.it', role: 'hotel_partner', xp_points: 210 }),
+    user({ id: 'u_votante', name: 'Luca Moretti', email: 'luca@example.it', role: 'user', xp_points: 40, status_tier: 'active_voter' }),
+    user({ id: 'u_ambasciatore', name: 'Sara Conti', email: 'sara@example.it', role: 'user', xp_points: 260, status_tier: 'taste_ambassador' }),
+    user({ id: 'u_mecenate', name: 'Davide Rinaldi', email: 'davide@example.it', role: 'user', xp_points: 480, status_tier: 'territory_patron' }),
+    user({ id: 'u_carismatico', name: 'Elena Vitale', email: 'elena@example.it', role: 'user', xp_points: 920, status_tier: 'charismatic_taste' }),
+    user({ id: 'u_chef', name: 'Alessandro Greco', email: 'alessandro@example.it', role: 'community_chef', xp_points: 640, status_tier: 'territory_patron' }),
+    user({ id: 'u_opinion', name: 'Valentina Ricci', email: 'valentina@guida-gusto.it', role: 'opinion_leader', xp_points: 380 }),
+    user({ id: 'u_press', name: 'Paolo Santoro', email: 'paolo@cronaca-marche.it', role: 'press_critic', xp_points: 300 }),
+    user({ id: 'u_prochef', name: 'Chef Anna Liberati', email: 'anna@ristorante-liberati.it', role: 'pro_chef', xp_points: 410 }),
+  ];
+
+  // Amici validati per i tier seed
+  const extraUsers: User[] = [];
+  const mk = (id: string, name: string, role: User['role'] = 'user') => {
+    const u = user({ id, name, email: `${id}@example.it`, role });
+    extraUsers.push(u);
+    return u;
+  };
+  // u_ambasciatore: 5 diretti
+  for (let i = 1; i <= 5; i++) mk(`u_a_f${i}`, `Amico Ambasciatore ${i}`);
+  // u_mecenate: 10 diretti
+  for (let i = 1; i <= 10; i++) mk(`u_m_f${i}`, `Amico Mecenate ${i}`);
+  // u_carismatico: 4 diretti, di cui 2 con amici di 2° livello (tot ≥3) + 1 opinion leader diretto
+  mk('u_c_f1', 'Amico Carismatico 1');
+  mk('u_c_f2', 'Amico Carismatico 2');
+  mk('u_c_f3', 'Amico Carismatico 3');
+  mk('u_c_f4', 'Amico Carismatico 4');
+  mk('u_c_g1', 'Amico di 2° Livello A');
+  mk('u_c_g2', 'Amico di 2° Livello B');
+  mk('u_c_g3', 'Amico di 2° Livello C');
+  // u_chef: 6 diretti (community chef con rete attiva)
+  for (let i = 1; i <= 6; i++) mk(`u_h_f${i}`, `Amico Chef ${i}`);
+
+  const allUsers = [...users, ...extraUsers];
+  const byId = new Map(allUsers.map((u) => [u.id, u]));
+
+  const edge = (
+    referrer: string,
+    referred: string,
+    depth: 1 | 2,
+    invited_role: User['role'] | null = null,
+  ) => ({
+    id: newId('edge'),
+    referrer_id: referrer,
+    referred_id: referred,
+    depth_level: depth as 1 | 2,
+    invited_role,
+    status: 'validated' as const,
+    impact_weight: depth === 1 ? 1 : 0.5,
+    token: signToken({ kind: 'referral', referrer_id: referrer, referred_id: referred }),
+    created_at: NOW,
+  });
+
+  const referralEdges = [
+    ...[1, 2, 3, 4, 5].map((i) => edge('u_ambasciatore', `u_a_f${i}`, 1)),
+    ...Array.from({ length: 10 }, (_, i) => edge('u_mecenate', `u_m_f${i + 1}`, 1)),
+    edge('u_carismatico', 'u_c_f1', 1),
+    edge('u_carismatico', 'u_c_f2', 1),
+    edge('u_carismatico', 'u_c_f3', 1),
+    edge('u_carismatico', 'u_c_f4', 1),
+    edge('u_carismatico', 'u_opinion', 1, 'opinion_leader'), // VIP portato nel concorso → Talent Scout
+    edge('u_c_f1', 'u_c_g1', 2),
+    edge('u_c_f1', 'u_c_g2', 2),
+    edge('u_c_f2', 'u_c_g3', 2),
+    ...[1, 2, 3, 4, 5, 6].map((i) => edge('u_chef', `u_h_f${i}`, 1)),
+    edge('u_votante', 'u_a_f1', 1), // rete incrociata leggera
+  ];
+
+  const venues = [
+    { id: 'v_bellini', owner_user_id: 'u_ristoratore', name: 'Osteria Bellini', type: 'restaurant' as const, province: 'AN' as const, town: 'Ancona', visibility_score: 82, description: 'Cucina di mare e di terra della Riviera del Conero, stoccafisso e Verdicchio.' },
+    { id: 'v_conero', owner_user_id: 'u_hotel', name: 'Hotel Conero Blu', type: 'hotel' as const, province: 'AN' as const, town: 'Sirolo', visibility_score: 74, description: 'Hotel vista mare con ristorante stagionale e pacchetti esperienziali.' },
+    { id: 'v_treia', owner_user_id: 'u_ristoratore', name: 'Trattoria del Borgo', type: 'restaurant' as const, province: 'MC' as const, town: 'Treia', visibility_score: 68, description: 'Trattoria storica nel borgo di Treia, calcioni e cacciannanz.' },
+    { id: 'v_urbino', owner_user_id: 'u_prochef', name: 'Ristorante Liberati', type: 'restaurant' as const, province: 'PU' as const, town: 'Urbino', visibility_score: 79, description: 'Alta cucina rinascimentale tra tartufo nero e Casciotta d\u2019Urbino DOP.' },
+    { id: 'v_campofilone', owner_user_id: 'u_ristoratore', name: 'Agriturismo La Macchia', type: 'agriturismo' as const, province: 'FM' as const, town: 'Campofilone', visibility_score: 61, description: 'Agriturismo tra i filari, maccheroncini IGP e ragù di Marchigiana.' },
+    { id: 'v_offida', owner_user_id: 'u_hotel', name: 'Relais Offida', type: 'hotel' as const, province: 'AP' as const, town: 'Offida', visibility_score: 66, description: 'Relais nel cuore di Offida, chichì ripieno e frustingo piceno.' },
+  ];
+
+  const recipes: Recipe[] = [
+    {
+      id: 'r_calcioni', venue_id: 'v_treia', title: 'Calcioni di Treia', province_origin: 'MC' as const, origin_town: 'Treia',
+      mode: 'contest' as const,
+      story: 'Ravioli al forno dal confine storico tra dolce e salato: la sfoglia sottile racchiude un ripieno di pecorino stagionato marchigiano, uova, zucchero e scorza di limone. A Treia si servono caldi, spolverati di zucchero a velo, come rito delle feste patronali.',
+      ingredients: [
+        { name: 'Pecorino stagionato marchigiano', producer: 'Caseificio dei Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: '300 g' },
+        { name: 'Uova fresche', producer: 'Azienda agricola Montelupone', certification: 'Locale' as const, province: 'MC' as const, quantity: '3' },
+        { name: 'Scorza di limone', producer: 'Agrumeto Valdaso', certification: 'Locale' as const, province: 'FM' as const, quantity: '1' },
+        { name: 'Farina 00', producer: 'Molino Jesi', certification: 'Locale' as const, province: 'AN' as const, quantity: '400 g' },
+      ],
+      techniques: ['Sfoglatura a mano', 'Cottura al forno'],
+      allergens: ['Glutine', 'Uovo', 'Latte'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_cacciannanz', venue_id: 'v_treia', title: 'Cacciannanz con Sfrizzoli', province_origin: 'MC' as const, origin_town: 'Valle del Potenza',
+      mode: 'contest' as const,
+      story: 'Focaccia contadina lievitata cotta sulla pietra del forno a legna, condita con ciccioli di maiale (sfrizzoli), cipolla e rosmarino. Il nome racconta il pane dei cacciatori, mangiato caldo nei boschi della Valle del Potenza.',
+      ingredients: [
+        { name: 'Sfrizzoli di maiale', producer: 'Salumificio Piceno', certification: 'Locale' as const, province: 'AP' as const, quantity: '200 g' },
+        { name: 'Cipolla ramata', producer: 'Orto Valle del Potenza', certification: 'Locale' as const, province: 'MC' as const, quantity: '2' },
+        { name: 'Rosmarino', producer: 'Erbe Officinali Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: 'q.b.' },
+        { name: 'Farina di grano tenero', producer: 'Molino Jesi', certification: 'Locale' as const, province: 'AN' as const, quantity: '500 g' },
+      ],
+      techniques: ['Lievitazione lenta', 'Cottura su pietra'],
+      allergens: ['Glutine'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_tacconi', venue_id: 'v_urbino', title: 'Tacconi con Fave e Guanciale', province_origin: 'PU' as const, origin_town: 'Val Metauro',
+      mode: 'contest' as const,
+      story: 'Maltagliati ruvidi impastati con farina di fave e grano duro, conditi con guanciale stagionato e pecorino. Piatto povero della Val Metauro, dove la fave era la proteina dei contadini e il guanciale il premio della domenica.',
+      ingredients: [
+        { name: 'Farina di fave', producer: 'Azienda agricola Val Metauro', certification: 'Locale' as const, province: 'PU' as const, quantity: '150 g' },
+        { name: 'Guanciale stagionato', producer: 'Salumificio Piceno', certification: 'Locale' as const, province: 'AP' as const, quantity: '120 g' },
+        { name: 'Pecorino', producer: 'Caseificio dei Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: '60 g' },
+        { name: 'Semola di grano duro', producer: 'Molino Jesi', certification: 'Locale' as const, province: 'AN' as const, quantity: '350 g' },
+      ],
+      techniques: ['Impasto a mano', 'Condimento in padella'],
+      allergens: ['Glutine'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_passatelli', venue_id: 'v_urbino', title: 'Passatelli Asciutti al Tartufo Nero', province_origin: 'PU' as const, origin_town: 'Urbino / Acqualagna',
+      mode: 'contest' as const,
+      story: 'Versione asciutta della pasta di pangrattato, Parmigiano e Casciotta d\u2019Urbino DOP, mantecata con tartufo nero pregiato dell\u2019Appennino. I passatelli nascono in brodo, ma asciutti con il tartufo diventano un piatto da grande cucina.',
+      ingredients: [
+        { name: 'Tartufo nero pregiato', producer: 'Tartufaie di Acqualagna', certification: 'Locale' as const, province: 'PU' as const, quantity: '30 g' },
+        { name: 'Casciotta d\u2019Urbino DOP', producer: 'Caseificio Urbino', certification: 'DOP' as const, province: 'PU' as const, quantity: '150 g' },
+        { name: 'Pangrattato', producer: 'Forno Storico Urbino', certification: 'Locale' as const, province: 'PU' as const, quantity: '200 g' },
+        { name: 'Uova', producer: 'Azienda agricola Montelupone', certification: 'Locale' as const, province: 'MC' as const, quantity: '4' },
+      ],
+      techniques: ['Passatelli a mano', 'Mantecatura a freddo'],
+      allergens: ['Glutine', 'Uovo', 'Latte'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_pincinelle', venue_id: 'v_bellini', title: 'Pincinelle al Sugo di Papera', province_origin: 'AN' as const, origin_town: 'Vallesina / Jesi',
+      mode: 'contest' as const,
+      story: 'Cordoncini di pasta acqua e farina tirati a mano, conditi con ragù bianco o rosato di papera muta ruspante sfumata al Verdicchio dei Castelli di Jesi DOCG. La papera era la carne delle feste nella Vallesina.',
+      ingredients: [
+        { name: 'Papera muta ruspante', producer: 'Allevamento Vallesina', certification: 'Locale' as const, province: 'AN' as const, quantity: '800 g' },
+        { name: 'Verdicchio dei Castelli di Jesi DOCG', producer: 'Cantina Jesi', certification: 'DOCG' as const, province: 'AN' as const, quantity: '200 ml' },
+        { name: 'Farina 00', producer: 'Molino Jesi', certification: 'Locale' as const, province: 'AN' as const, quantity: '400 g' },
+        { name: 'Pomodoro', producer: 'Orto Valle del Potenza', certification: 'Locale' as const, province: 'MC' as const, quantity: '300 g' },
+      ],
+      techniques: ['Sfoglatura a mano', 'Ragù lento sfumato'],
+      allergens: ['Glutine'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_stoccafisso', venue_id: 'v_bellini', title: 'Stoccafisso all\u2019Anconetana', province_origin: 'AN' as const, origin_town: 'Riviera del Conero',
+      mode: 'contest' as const,
+      story: 'Stoccafisso ragno cotto lentamente senza mai essere mescolato, con patate, olive nere, acciughe, pomodorini, sedano, olio EVO e Rosso Conero. Il piatto dei marinai di Ancona, arrivato con le navi norvegesi e diventato rito del Natale.',
+      ingredients: [
+        { name: 'Stoccafisso ragno', producer: 'Pesca Ancona', certification: 'Locale' as const, province: 'AN' as const, quantity: '600 g' },
+        { name: 'Olive nere', producer: 'Frantoio Conero', certification: 'Locale' as const, province: 'AN' as const, quantity: '80 g' },
+        { name: 'Acciughe', producer: 'Pesca Ancona', certification: 'Locale' as const, province: 'AN' as const, quantity: '4 filetti' },
+        { name: 'Rosso Conero DOCG', producer: 'Cantina Conero', certification: 'DOCG' as const, province: 'AN' as const, quantity: '150 ml' },
+        { name: 'Olio EVO', producer: 'Frantoio Conero', certification: 'Locale' as const, province: 'AN' as const, quantity: 'q.b.' },
+      ],
+      techniques: ['Cottura lenta senza mescolare', 'Brasatura in umido'],
+      allergens: ['Pesce'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_coniglio', venue_id: 'v_urbino', title: 'Coniglio in Porchetta alla Marchigiana', province_origin: 'AN' as const, origin_town: 'Ancona / Pesaro-Urbino',
+      mode: 'contest' as const,
+      story: 'Coniglio disossato farcito con finocchietto selvatico, lardo o guanciale, aglio e fegatini, arrostito lentamente. La porchetta di coniglio è la risposta marchigiana alla porchetta di maiale: profumo di finocchietto e crosta dorata.',
+      ingredients: [
+        { name: 'Coniglio intero', producer: 'Allevamento Appennino', certification: 'Locale' as const, province: 'PU' as const, quantity: '1,2 kg' },
+        { name: 'Finocchietto selvatico', producer: 'Erbe Officinali Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: 'q.b.' },
+        { name: 'Guanciale', producer: 'Salumificio Piceno', certification: 'Locale' as const, province: 'AP' as const, quantity: '100 g' },
+        { name: 'Aglio', producer: 'Orto Valle del Potenza', certification: 'Locale' as const, province: 'MC' as const, quantity: '2 spicchi' },
+      ],
+      techniques: ['Disosso e farcitura', 'Arrostimento lento'],
+      allergens: [],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_maccheroncini', venue_id: 'v_campofilone', title: 'Maccheroncini di Campofilone IGP', province_origin: 'FM' as const, origin_town: 'Campofilone',
+      mode: 'contest' as const,
+      story: 'Fili sottilissimi di pasta all\u2019uovo lavorati con soli tuorli, conditi con ragù bianco di vitellone Marchigiana IGP. A Campofilone la sfoglia si tira con il mattarello fino a diventare velo, poi si taglia in fili di un millimetro.',
+      ingredients: [
+        { name: 'Vitellone Marchigiana IGP', producer: 'Allevamento Appennino Centrale', certification: 'IGP' as const, province: 'FM' as const, quantity: '500 g' },
+        { name: 'Tuorli d\u2019uovo', producer: 'Azienda agricola Montelupone', certification: 'Locale' as const, province: 'MC' as const, quantity: '8' },
+        { name: 'Semola di grano duro', producer: 'Molino Jesi', certification: 'Locale' as const, province: 'AN' as const, quantity: '400 g' },
+        { name: 'Pecorino', producer: 'Caseificio dei Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: '50 g' },
+      ],
+      techniques: ['Sfoglatura a velo', 'Ragù bianco lento'],
+      allergens: ['Glutine', 'Uovo', 'Latte'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_cargiu', venue_id: 'v_campofilone', title: 'Cargiù Fermani alla Maggiorana', province_origin: 'FM' as const, origin_town: 'Valdaso',
+      mode: 'menu_lab' as const,
+      story: 'Ravioli mezzaluna ripieni di ricotta fresca di pecora, maggiorana fresca dell\u2019orto, uova e formaggio stagionato. In fase Menu Lab: testiamo la variante con ricotta di pecora dei Sibillini e maggiorana raccolta all\u2019alba.',
+      ingredients: [
+        { name: 'Ricotta fresca di pecora', producer: 'Caseificio dei Sibillini', certification: 'Locale' as const, province: 'FM' as const, quantity: '300 g' },
+        { name: 'Maggiorana fresca', producer: 'Orto Valdaso', certification: 'Locale' as const, province: 'FM' as const, quantity: 'q.b.' },
+        { name: 'Uova', producer: 'Azienda agricola Montelupone', certification: 'Locale' as const, province: 'MC' as const, quantity: '2' },
+        { name: 'Pecorino stagionato', producer: 'Caseificio dei Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: '60 g' },
+      ],
+      techniques: ['Formatura mezzaluna', 'Bollitura breve'],
+      allergens: ['Glutine', 'Uovo', 'Latte'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_chichi', venue_id: 'v_offida', title: 'Chichì Ripieno di Offida', province_origin: 'AP' as const, origin_town: 'Offida',
+      mode: 'contest' as const,
+      story: 'Focaccia storica farcita con tonno, capperi, olive tenera ascolana DOP, alici e peperoni. Il chichì è il pranzo dei pescatori di Offida: pane, pesce e olive, tutto ciò che il mare e la collina offrono.',
+      ingredients: [
+        { name: 'Olive tenera ascolana DOP', producer: 'Frantoio Piceno', certification: 'DOP' as const, province: 'AP' as const, quantity: '100 g' },
+        { name: 'Tonno', producer: 'Pesca Adriatico', certification: 'Locale' as const, province: 'AP' as const, quantity: '150 g' },
+        { name: 'Capperi', producer: 'Orto Valdaso', certification: 'Locale' as const, province: 'FM' as const, quantity: '30 g' },
+        { name: 'Alici', producer: 'Pesca Adriatico', certification: 'Locale' as const, province: 'AP' as const, quantity: '4 filetti' },
+        { name: 'Peperoni', producer: 'Orto Valle del Potenza', certification: 'Locale' as const, province: 'MC' as const, quantity: '2' },
+      ],
+      techniques: ['Focaccia farcita', 'Cottura al forno'],
+      allergens: ['Glutine', 'Pesce'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_frustingo', venue_id: 'v_offida', title: 'Frustingo Piceno', province_origin: 'AP' as const, origin_town: 'Offida / Fermo',
+      mode: 'contest' as const,
+      story: 'Dolce antico di origine picena a base di fichi secchi, mosto cotto (sapa), noci, mandorle, uvetta, cioccolato fondente e agrumi. Si prepara per Natale e si conserva per settimane: ogni famiglia ha la sua dose di anice e mistrà.',
+      ingredients: [
+        { name: 'Fichi secchi', producer: 'Agrumeto Valdaso', certification: 'Locale' as const, province: 'FM' as const, quantity: '400 g' },
+        { name: 'Sapa (mosto cotto)', producer: 'Frantoio Piceno', certification: 'Locale' as const, province: 'AP' as const, quantity: '150 ml' },
+        { name: 'Noci e mandorle', producer: 'Frutteto Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: '150 g' },
+        { name: 'Cioccolato fondente', producer: 'Cioccolateria Offida', certification: 'Locale' as const, province: 'AP' as const, quantity: '80 g' },
+        { name: 'Mistrà', producer: 'Distilleria Picena', certification: 'Locale' as const, province: 'AP' as const, quantity: '50 ml' },
+      ],
+      techniques: ['Impastamento a mano', 'Cottura lenta'],
+      allergens: ['Frutta a guscio'],
+      fuori_menu: [],
+    },
+    {
+      id: 'r_lonzino', venue_id: 'v_bellini', title: 'Lonzino di Fico con Pecorino e Sapa', province_origin: 'AN' as const, origin_town: 'Monti Sibillini',
+      mode: 'menu_lab' as const,
+      story: 'Salume dolce di fichi dottati, mandorle, noci, anice stellato e mistrà (Presidio Slow Food), servito in abbinamento gastronomico con pecorino di montagna e mosto cotto. In fase Menu Lab: testiamo l\u2019abbinamento con il Pecorino dei Sibillini DOP.',
+      ingredients: [
+        { name: 'Fichi dottati', producer: 'Agrumeto Valdaso', certification: 'Slow Food' as const, province: 'FM' as const, quantity: '500 g' },
+        { name: 'Pecorino dei Sibillini DOP', producer: 'Caseificio dei Sibillini', certification: 'DOP' as const, province: 'MC' as const, quantity: '200 g' },
+        { name: 'Sapa (mosto cotto)', producer: 'Frantoio Piceno', certification: 'Locale' as const, province: 'AP' as const, quantity: '100 ml' },
+        { name: 'Mandorle e noci', producer: 'Frutteto Sibillini', certification: 'Locale' as const, province: 'MC' as const, quantity: '120 g' },
+        { name: 'Anice stellato e mistrà', producer: 'Distilleria Picena', certification: 'Locale' as const, province: 'AP' as const, quantity: 'q.b.' },
+      ],
+      techniques: ['Formatura e stagionatura', 'Affettatura a coltello'],
+      allergens: ['Frutta a guscio'],
+      fuori_menu: [],
+    },
+  ];
+
+  // Voti seed (distribuiti per rendere la classifica credibile)
+  const votePlan: Array<[string, number]> = [
+    ['r_stoccafisso', 42], ['r_maccheroncini', 38], ['r_passatelli', 35], ['r_calcioni', 31],
+    ['r_pincinelle', 27], ['r_chichi', 24], ['r_tacconi', 19], ['r_coniglio', 17],
+    ['r_cacciannanz', 15], ['r_frustingo', 13], ['r_cargiu', 9], ['r_lonzino', 7],
+  ];
+  const votes: DbState['votes'] = [];
+  let vi = 0;
+  for (const [recipeId, n] of votePlan) {
+    for (let i = 0; i < n; i++) {
+      const voter = allUsers[vi % allUsers.length];
+      votes.push({ id: newId('vote'), user_id: voter.id, recipe_id: recipeId, device_id: voter.device_id, created_at: NOW });
+      vi++;
+    }
+  }
+
+  const ugcVariations: DbState['ugcVariations'] = [
+    {
+      id: 'ugc_1', base_recipe_id: 'r_maccheroncini', author_user_id: 'u_chef',
+      title: 'Variante plant-based: ragù di funghi porcini e lenticchie',
+      modified_ingredients: [
+        { name: 'Funghi porcini dei Sibillini', producer: 'Raccolta Sibillini', certification: 'Locale', province: 'MC', quantity: '300 g' },
+        { name: 'Lenticchie di Castelluccio', producer: 'Azienda agricola Montelupone', certification: 'Locale', province: 'MC', quantity: '200 g' },
+        { name: 'Tuorli d\u2019uovo', producer: 'Azienda agricola Montelupone', certification: 'Locale', province: 'MC', quantity: '8' },
+      ],
+      modified_techniques: ['Sfoglatura a velo', 'Ragù vegetale lento'],
+      tasting_notes: 'Dolcezza delle lenticchie, profumo di porcino, stessa setosità del ragù bianco.',
+      media_urls: [], adopted_by_venue: true, likes: 128, created_at: NOW,
+    },
+    {
+      id: 'ugc_2', base_recipe_id: 'r_stoccafisso', author_user_id: 'u_chef',
+      title: 'Variante senza glutine con patate croccanti al forno',
+      modified_ingredients: [
+        { name: 'Stoccafisso ragno', producer: 'Pesca Ancona', certification: 'Locale', province: 'AN', quantity: '600 g' },
+        { name: 'Patate', producer: 'Orto Valle del Potenza', certification: 'Locale', province: 'MC', quantity: '400 g' },
+        { name: 'Olive nere', producer: 'Frantoio Conero', certification: 'Locale', province: 'AN', quantity: '80 g' },
+      ],
+      modified_techniques: ['Cottura lenta senza mescolare', 'Patate croccanti al forno'],
+      tasting_notes: 'Stessa anima marinara, croccantezza in più, zero glutine.',
+      media_urls: [], adopted_by_venue: false, likes: 86, created_at: NOW,
+    },
+    {
+      id: 'ugc_3', base_recipe_id: 'r_calcioni', author_user_id: 'u_ambasciatore',
+      title: 'Variante contemporanea: calcioni con pecorino e scorza candita',
+      modified_ingredients: [
+        { name: 'Pecorino stagionato marchigiano', producer: 'Caseificio dei Sibillini', certification: 'Locale', province: 'MC', quantity: '300 g' },
+        { name: 'Scorza di limone candita', producer: 'Agrumeto Valdaso', certification: 'Locale', province: 'FM', quantity: '40 g' },
+      ],
+      modified_techniques: ['Sfoglatura a mano', 'Cottura al forno'],
+      tasting_notes: 'Il confine dolce-salato si sposta verso l\u2019agrumato.',
+      media_urls: [], adopted_by_venue: false, likes: 54, created_at: NOW,
+    },
+  ];
+
+  const evaluations: DbState['evaluations'] = [
+    {
+      id: 'ev_1', recipe_id: 'r_stoccafisso', evaluator_id: 'u_opinion',
+      criteria: { territorial: 95, raw_materials: 92, technique: 88, balance: 90, innovation: 78 },
+      weighted_score: 90, note: 'Esemplare per aderenza territoriale e tecnica di cottura senza mescolare.', created_at: NOW,
+    },
+    {
+      id: 'ev_2', recipe_id: 'r_maccheroncini', evaluator_id: 'u_prochef',
+      criteria: { territorial: 93, raw_materials: 90, technique: 94, balance: 89, innovation: 72 },
+      weighted_score: 89, note: 'Sfoglatura a velo impeccabile, ragù bianco in equilibrio perfetto.', created_at: NOW,
+    },
+    {
+      id: 'ev_3', recipe_id: 'r_passatelli', evaluator_id: 'u_opinion',
+      criteria: { territorial: 90, raw_materials: 94, technique: 90, balance: 92, innovation: 84 },
+      weighted_score: 90, note: 'La versione asciutta con tartufo nero è una reinterpretazione da grande cucina.', created_at: NOW,
+    },
+  ];
+
+  const vouchers: DbState['vouchers'] = [
+    {
+      id: 'vou_1', user_id: 'u_ambasciatore', venue_id: null, reward_type: 'discount_20_percent',
+      qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_1' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+    },
+    {
+      id: 'vou_2', user_id: 'u_mecenate', venue_id: null, reward_type: 'discount_20_percent',
+      qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_2' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+    },
+    {
+      id: 'vou_3', user_id: 'u_mecenate', venue_id: null, reward_type: 'free_overnight_stay',
+      qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_3' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+    },
+    {
+      id: 'vou_4', user_id: 'u_carismatico', venue_id: null, reward_type: 'discount_20_percent',
+      qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_4' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+    },
+    {
+      id: 'vou_5', user_id: 'u_carismatico', venue_id: null, reward_type: 'free_overnight_stay',
+      qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_5' }), status: 'issued', issued_at: NOW, redeemed_at: null,
+    },
+  ];
+
+  const badges: DbState['badges'] = [
+    { id: 'b_1', user_id: 'u_votante', type: 'badge', code: 'VOTANTE_ATTIVO', label: 'Votante Attivo', metadata_json: {}, verification_hash: 'a1b2c3', issued_at: NOW },
+    { id: 'b_2', user_id: 'u_ambasciatore', type: 'badge', code: 'AMBASCIATORE_GUSTO', label: 'Ambasciatore del Gusto', metadata_json: { direct: 5 }, verification_hash: 'd4e5f6', issued_at: NOW },
+    { id: 'b_3', user_id: 'u_mecenate', type: 'badge', code: 'MECENATE_TERRITORIO', label: 'Mecenate del Territorio', metadata_json: { direct: 10 }, verification_hash: 'g7h8i9', issued_at: NOW },
+    { id: 'b_4', user_id: 'u_carismatico', type: 'badge', code: 'CARISMATICO_GUSTO', label: 'Carismatico del Gusto', metadata_json: { depth2: 3, vip: true }, verification_hash: 'j0k1l2', issued_at: NOW },
+    { id: 'b_5', user_id: 'u_carismatico', type: 'impact_distinction', code: 'TALENT_SCOUT', label: 'Scopritore di Talenti', metadata_json: { vip_user_id: 'u_opinion' }, verification_hash: 'm3n4o5', issued_at: NOW },
+    { id: 'b_6', user_id: 'u_carismatico', type: 'impact_distinction', code: 'EFFETTO_DOMINO', label: 'Effetto Domino', metadata_json: { depth2: 3 }, verification_hash: 'p6q7r8', issued_at: NOW },
+    { id: 'b_7', user_id: 'u_chef', type: 'badge', code: 'COMMUNITY_CHEF', label: 'Community Chef', metadata_json: { variations: 2 }, verification_hash: 's9t0u1', issued_at: NOW },
+    { id: 'b_8', user_id: 'u_chef', type: 'verifiable_certificate', code: 'CERT_CHEF_001', label: 'Certificato Community Chef', metadata_json: { variations: 2, adopted: 1 }, verification_hash: 'v2w3x4', issued_at: NOW },
+  ];
+
+  const experiences: DbState['experiences'] = [
+    { id: 'exp_1', venue_id: 'v_bellini', title: 'Cooking Class: Stoccafisso all\u2019Anconetana', category: 1, linked_recipe_ids: ['r_stoccafisso'], price_eur: 45, description: 'Laboratorio pratico in osteria: la cottura lenta senza mescolare, passo passo.', capacity: 12, booked: 7 },
+    { id: 'exp_2', venue_id: 'v_urbino', title: 'Tour della Filiera: Tartufaie di Acqualagna', category: 2, linked_recipe_ids: ['r_passatelli'], price_eur: 60, description: 'Visita guidata alle tartufaie con degustazione di Casciotta d\u2019Urbino DOP.', capacity: 20, booked: 14 },
+    { id: 'exp_3', venue_id: 'v_conero', title: 'Weekend Esperienziale: Dalla Ricetta al Borgo', category: 3, linked_recipe_ids: ['r_stoccafisso', 'r_pincinelle'], price_eur: 180, description: 'Pacchetto Hotel a Sirolo + cena degustazione. Ideale per riscattare Sconto 20% e Pernottamento Gratuito.', capacity: 30, booked: 11 },
+    { id: 'exp_4', venue_id: 'v_campofilone', title: 'Itinerario Inter-Provinciale: Pasta e Marchigiana', category: 4, linked_recipe_ids: ['r_maccheroncini', 'r_cargiu'], price_eur: 95, description: 'Percorso multi-tappa Campofilone → Valdaso → Sibillini, generato dalle ricette votate.', capacity: 15, booked: 6 },
+    { id: 'exp_5', venue_id: 'v_offida', title: 'Sagra del Chichì e Showcooking Piceno', category: 5, linked_recipe_ids: ['r_chichi', 'r_frustingo'], price_eur: 25, description: 'Evento dal vivo con accredito VIP per Carismatici del Gusto e Community Chef.', capacity: 200, booked: 87 },
+  ];
+
+  const timelineIngredients: TimelineIngredient[] = [
+    { id: 'ti_1', name: 'Verdicchio dei Castelli di Jesi', producer: 'Cantina Jesi', certification: 'DOCG', province: 'AN', periodStart: 1987, periodEnd: 2025, rarity: 1, note: 'Bianco principe delle Marche, DOCG dal 2010.' },
+    { id: 'ti_2', name: 'Tartufo nero pregiato', producer: 'Tartufaie di Acqualagna', certification: 'Locale', province: 'PU', periodStart: 1987, periodEnd: 2025, rarity: 3, note: 'Presidio stagionale dell\u2019Appennino umbro-marchigiano.' },
+    { id: 'ti_3', name: 'Olive tenera ascolana', producer: 'Frantoio Piceno', certification: 'DOP', province: 'AP', periodStart: 1996, periodEnd: 2025, rarity: 2, note: 'DOP riconosciuta nel 1996, denocciolata e farcita.' },
+    { id: 'ti_4', name: 'Casciotta d\u2019Urbino', producer: 'Caseificio Urbino', certification: 'DOP', province: 'PU', periodStart: 1996, periodEnd: 2025, rarity: 2, note: 'Formaggio rinascimentale, DOP dal 1996.' },
+    { id: 'ti_5', name: 'Marchigiana IGP', producer: 'Allevamento Appennino Centrale', certification: 'IGP', province: 'FM', periodStart: 1996, periodEnd: 2025, rarity: 2, note: 'Vitellone bianco dell\u2019Appennino Centrale IGP.' },
+    { id: 'ti_6', name: 'Maccheroncini di Campofilone', producer: 'Pastificio Campofilone', certification: 'IGP', province: 'FM', periodStart: 2013, periodEnd: 2025, rarity: 2, note: 'IGP dal 2013, pasta all\u2019uovo a velo.' },
+    { id: 'ti_7', name: 'Rosso Conero', producer: 'Cantina Conero', certification: 'DOCG', province: 'AN', periodStart: 1999, periodEnd: 2025, rarity: 1, note: 'DOCG dal 1999, Montepulciano del Conero.' },
+    { id: 'ti_8', name: 'Lonzino di fico', producer: 'Agrumeto Valdaso', certification: 'Slow Food', province: 'FM', periodStart: 2005, periodEnd: 2025, rarity: 3, note: 'Presidio Slow Food, salume dolce di fichi dottati.' },
+    { id: 'ti_9', name: 'Pecorino dei Sibillini', producer: 'Caseificio dei Sibillini', certification: 'DOP', province: 'MC', periodStart: 2010, periodEnd: 2025, rarity: 3, note: 'DOP dal 2010, pecorino di montagna.' },
+    { id: 'ti_10', name: 'Sapa (mosto cotto)', producer: 'Frantoio Piceno', certification: 'Locale', province: 'AP', periodStart: 1987, periodEnd: 2025, rarity: 2, note: 'Dolce antico piceno, base del frustingo.' },
+    { id: 'ti_11', name: 'Stoccafisso ragno', producer: 'Pesca Ancona', certification: 'Locale', province: 'AN', periodStart: 1987, periodEnd: 2025, rarity: 1, note: 'Tradizione marinara di Ancona dal Settecento.' },
+    { id: 'ti_12', name: 'Farina di fave', producer: 'Azienda agricola Val Metauro', certification: 'Locale', province: 'PU', periodStart: 1987, periodEnd: 2005, rarity: 3, note: 'Proteina contadina, quasi scomparsa e poi recuperata.' },
+    { id: 'ti_13', name: 'Papera muta ruspante', producer: 'Allevamento Vallesina', certification: 'Locale', province: 'AN', periodStart: 1987, periodEnd: 2025, rarity: 3, note: 'Carne delle feste nella Vallesina.' },
+    { id: 'ti_14', name: 'Finocchietto selvatico', producer: 'Erbe Officinali Sibillini', certification: 'Locale', province: 'MC', periodStart: 1987, periodEnd: 2025, rarity: 2, note: 'Profumo della porchetta marchigiana.' },
+    { id: 'ti_15', name: 'Mistrà', producer: 'Distilleria Picena', certification: 'Locale', province: 'AP', periodStart: 1987, periodEnd: 2025, rarity: 2, note: 'Liquore all\u2019anice di Offida.' },
+    { id: 'ti_16', name: 'Vernaccia di Serrapetrona', producer: 'Cantina Serrapetrona', certification: 'DOCG', province: 'MC', periodStart: 2004, periodEnd: 2025, rarity: 2, note: 'Spumante DOCG da uva Vernaccia nera.' },
+    { id: 'ti_17', name: 'Lacrima di Morro d\u2019Alba', producer: 'Cantina Morro', certification: 'DOC', province: 'AN', periodStart: 2001, periodEnd: 2025, rarity: 2, note: 'Rosso aromatico DOC dal 2001.' },
+    { id: 'ti_18', name: 'Olio EVO del Conero', producer: 'Frantoio Conero', certification: 'DOP', province: 'AN', periodStart: 2002, periodEnd: 2025, rarity: 1, note: 'DOP dal 2002, fruttato intenso.' },
+    { id: 'ti_19', name: 'Ricotta di pecora', producer: 'Caseificio dei Sibillini', certification: 'Locale', province: 'FM', periodStart: 1987, periodEnd: 2025, rarity: 1, note: 'Base dei cargiù fermani.' },
+    { id: 'ti_20', name: 'Guanciale stagionato', producer: 'Salumificio Piceno', certification: 'Locale', province: 'AP', periodStart: 1987, periodEnd: 2025, rarity: 1, note: 'Grasso nobile dei tacconi e della porchetta.' },
+    { id: 'ti_21', name: 'Fichi dottati', producer: 'Agrumeto Valdaso', certification: 'Locale', province: 'FM', periodStart: 1987, periodEnd: 2025, rarity: 2, note: 'Base del lonzino e del frustingo.' },
+    { id: 'ti_22', name: 'Maggiorana fresca', producer: 'Orto Valdaso', certification: 'Locale', province: 'FM', periodStart: 1987, periodEnd: 2025, rarity: 2, note: 'Erba dell\u2019orto per i cargiù.' },
+    { id: 'ti_23', name: 'Acciughe dell\u2019Adriatico', producer: 'Pesca Adriatico', certification: 'Locale', province: 'AP', periodStart: 1987, periodEnd: 2025, rarity: 1, note: 'Sapienza marinara di Ancona e Offida.' },
+    { id: 'ti_24', name: 'Cipolla ramata', producer: 'Orto Valle del Potenza', certification: 'Locale', province: 'MC', periodStart: 1987, periodEnd: 2012, rarity: 3, note: 'Varietà locale quasi scomparsa, recuperata nel 2012.' },
+  ];
+
+  // Applica fuori-menu seed (variante adottata)
+  const rMac = recipes.find((r) => r.id === 'r_maccheroncini');
+  if (rMac) rMac.fuori_menu = ['Variante plant-based: ragù di funghi porcini e lenticchie'];
+
+  return {
+    users: allUsers,
+    venues,
+    recipes,
+    votes,
+    referralEdges,
+    badges,
+    vouchers,
+    ugcVariations,
+    vipInvitations: [
+      {
+        id: 'vip_1', sender_id: 'v_bellini', sender_kind: 'venue', invitee_email: 'valentina@guida-gusto.it',
+        invitee_name: 'Valentina Ricci', target_role: 'opinion_leader',
+        invite_token: signToken({ kind: 'vip_invite', invite_id: 'vip_1' }), status: 'accepted', venue_id: 'v_bellini', created_at: NOW,
+      },
+    ],
+    evaluations,
+    experiences,
+    pressBookings: [],
+    surveys: [],
+    flags: [
+      { key: 'referral_tracker_v2', enabled: true, variant: 'progress_bars', description: 'Tracker referral con barre di avanzamento X/5 e X/10' },
+      { key: 'cta_booking_variant', enabled: true, variant: 'A', description: 'CTA prenotazione esperienza: variante A vs B (A/B test)' },
+      { key: 'menu_lab_enabled', enabled: true, variant: 'on', description: 'Abilita pubblicazione ricette Menu Lab per ristoratori' },
+      { key: 'research_survey_post_vote', enabled: true, variant: 'on', description: 'Micro-survey post-voto per marketing research' },
+    ],
+    tableQrs: [],
+    timelineIngredients,
+    counters: { vote: votes.length, voucher: vouchers.length, ugc: ugcVariations.length },
+  };
+}
