@@ -8,7 +8,7 @@ import { signToken, newId } from './domain';
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -324,7 +324,7 @@ export function buildSeed(): DbState {
       ],
       modified_techniques: ['Sfoglatura a velo', 'Ragù vegetale lento'],
       tasting_notes: 'Dolcezza delle lenticchie, profumo di porcino, stessa setosità del ragù bianco.',
-      media_urls: [], adopted_by_venue: true, likes: 128, created_at: NOW,
+      media_urls: [], adopted_by_venue: true, challenge_id: 'ch_3', likes: 128, created_at: NOW,
     },
     {
       id: 'ugc_2', base_recipe_id: 'r_stoccafisso', author_user_id: 'u_chef',
@@ -336,7 +336,7 @@ export function buildSeed(): DbState {
       ],
       modified_techniques: ['Cottura lenta senza mescolare', 'Patate croccanti al forno'],
       tasting_notes: 'Stessa anima marinara, croccantezza in più, zero glutine.',
-      media_urls: [], adopted_by_venue: false, likes: 86, created_at: NOW,
+      media_urls: [], adopted_by_venue: false, challenge_id: 'ch_2', likes: 86, created_at: NOW,
     },
     {
       id: 'ugc_3', base_recipe_id: 'r_calcioni', author_user_id: 'u_ambasciatore',
@@ -347,7 +347,7 @@ export function buildSeed(): DbState {
       ],
       modified_techniques: ['Sfoglatura a mano', 'Cottura al forno'],
       tasting_notes: 'Il confine dolce-salato si sposta verso l\u2019agrumato.',
-      media_urls: [], adopted_by_venue: false, likes: 54, created_at: NOW,
+      media_urls: [], adopted_by_venue: false, challenge_id: 'ch_1', likes: 54, created_at: NOW,
     },
   ];
 
@@ -445,6 +445,27 @@ export function buildSeed(): DbState {
   const rMac = recipes.find((r) => r.id === 'r_maccheroncini');
   if (rMac) rMac.fuori_menu = ['Variante plant-based: ragù di funghi porcini e lenticchie'];
 
+  const variationChallenges: DbState['variationChallenges'] = [
+    {
+      id: 'ch_1', venue_id: 'v_treia', recipe_id: 'r_calcioni',
+      title: 'Calcioni in versione vegetariana',
+      brief: 'Riprova i calcioni di Treia senza carne e senza glutine: usa solo presidi marchigiani e raccontaci cosa cambia nel ripieno.',
+      status: 'open', deadline: '2026-03-31', winner_ugc_id: null, created_at: '2025-10-20T09:00:00.000Z',
+    },
+    {
+      id: 'ch_2', venue_id: 'v_bellini', recipe_id: 'r_stoccafisso',
+      title: 'Stoccafisso senza glutine',
+      brief: 'Mantieni la cottura lenta senza mescolare, ma rendi il piatto adatto a chi non assume glutine. Tecnica libera.',
+      status: 'open', deadline: '2026-02-28', winner_ugc_id: null, created_at: '2025-10-25T10:30:00.000Z',
+    },
+    {
+      id: 'ch_3', venue_id: 'v_campofilone', recipe_id: 'r_maccheroncini',
+      title: 'Maccheroncini plant-based',
+      brief: 'Sostituisci il ragù bianco di Marchigiana con una proposta vegetale che tenga la stessa struttura.',
+      status: 'closed', deadline: '2025-09-30', winner_ugc_id: 'ugc_1', created_at: '2025-08-01T08:00:00.000Z',
+    },
+  ];
+
   return {
     schema_version: SCHEMA_VERSION,
     users: allUsers,
@@ -455,6 +476,7 @@ export function buildSeed(): DbState {
     badges,
     vouchers,
     ugcVariations,
+    variationChallenges,
     vipInvitations: [
       {
         id: 'vip_1', sender_id: 'v_bellini', sender_kind: 'venue', invitee_email: 'valentina@guida-gusto.it',

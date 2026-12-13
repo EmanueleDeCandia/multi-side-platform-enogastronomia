@@ -396,3 +396,13 @@ input, select, textarea { font-family: inherit; }
 @media (max-width: 900px) {
   .tree-children { padding-left: 12px; }
 }
+
+/* ── Sfide di Variazione (§3.2) ─────────────────────────────────────────── */
+.challenge-banner { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; border: var(--border); background: var(--yellow); box-shadow: var(--shadow-sm); padding: 16px 18px; }
+.challenge-banner h3 { margin: 4px 0 6px; font-size: 20px; font-weight: 900; text-transform: uppercase; line-height: 1.05; }
+.challenge-banner p { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.45; max-width: 640px; }
+.challenge-tag { display: inline-block; background: var(--ink); color: #fff; font-size: 10px; font-weight: 900; letter-spacing: 1px; text-transform: uppercase; padding: 3px 7px; }
+.winner-tag { display: inline-block; background: var(--green); border: 1.5px solid var(--ink); font-size: 9px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase; padding: 2px 6px; }
+.challenge-row { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1.5px solid var(--paper-2); flex-wrap: wrap; }
+.challenge-row:last-of-type { border-bottom: none; }
+.challenge-form { border: 2px solid var(--ink); background: var(--paper); padding: 12px; margin-top: 14px; }

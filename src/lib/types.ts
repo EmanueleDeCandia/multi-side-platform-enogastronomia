@@ -114,6 +114,19 @@ export interface ReferralEdge {
   validation_source: ReferralValidationSource | null;
 }
 
+/** Sfida di Variazione lanciata da una struttura su una propria ricetta (§3.2). */
+export interface VariationChallenge {
+  id: string;
+  venue_id: string;
+  recipe_id: string;
+  title: string;
+  brief: string;
+  status: 'open' | 'closed';
+  deadline: string;
+  winner_ugc_id: string | null;
+  created_at: string;
+}
+
 export type BadgeType = 'badge' | 'impact_distinction' | 'verifiable_certificate';
 
 export interface Badge {
@@ -150,6 +163,8 @@ export interface UgcVariation {
   tasting_notes: string;
   media_urls: string[];
   adopted_by_venue: boolean;
+  /** Sfida di Variazione a cui la variante partecipa (null = libera). */
+  challenge_id: string | null;
   likes: number;
   created_at: string;
 }
@@ -241,6 +256,7 @@ export interface DbState {
   badges: Badge[];
   vouchers: RewardVoucher[];
   ugcVariations: UgcVariation[];
+  variationChallenges: VariationChallenge[];
   vipInvitations: VipInvitation[];
   evaluations: TechnicalEvaluation[];
   experiences: TourismExperience[];

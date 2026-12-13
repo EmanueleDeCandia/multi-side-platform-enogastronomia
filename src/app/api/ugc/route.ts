@@ -32,6 +32,7 @@ export async function POST(req: Request) {
     modifiedTechniques: Array.isArray(body.modified_techniques) ? body.modified_techniques : [],
     tastingNotes: body.tasting_notes ?? '',
     mediaUrls: Array.isArray(body.media_urls) ? body.media_urls : [],
+    challengeId: typeof body.challenge_id === 'string' ? body.challenge_id : null,
   });
   if (!result.ok) return json(result, 400);
   return json({ ok: true, variation: result.variation, newBadge: result.newBadge, user }, 201);

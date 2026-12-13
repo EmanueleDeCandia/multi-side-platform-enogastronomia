@@ -28,6 +28,11 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
   const evaluations = state.evaluations.filter((e) => e.recipe_id === id);
   const experiences = state.experiences.filter((e) => e.linked_recipe_ids.includes(id));
   const qrToken = signToken({ kind: 'table_qr', venue_id: recipe.venue_id, recipe_id: id });
+  const challenge = state.variationChallenges.find((c) => c.recipe_id === id && c.status === 'open') ?? null;
+  const challengeEntries = challenge ? ugc.filter((u) => u.challenge_id === challenge.id) : [];
+  const closedChallenges = state.variationChallenges
+    .filter((c) => c.recipe_id === id && c.status === 'closed' && c.winner_ugc_id)
+    .map((c) => ({ challenge: c, winner: ugc.find((u) => u.id === c.winner_ugc_id) ?? null }));
 
   return (
     <>
@@ -56,6 +61,20 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
           </div>
         </div>
       </section>
+
+      {challenge ? (
+        <section className="wrap" style={{ paddingTop: 22 }}>
+          <div className="challenge-banner">
+            <div style={{ flex: 1, minWidth: 240 }}>
+              <span className="challenge-tag">Sfida di Variazione · {challengeEntries.length} varianti in gara</span>
+              <h3>{challenge.title}</h3>
+              <p>{challenge.brief}</p>
+              <p className="t-meta">Scadenza {new Date(challenge.deadline).toLocaleDateString('it-IT')} · la struttura sceglie la migliore e la mette fuori-menu con menzione dell&apos;autore</p>
+            </div>
+            <a className="btn primary" href="#composer">Partecipa alla sfida</a>
+          </div>
+        </section>
+      ) : null}
 
       <section className="section">
         <div className="wrap two-col">
@@ -106,6 +125,11 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
                         <div className="by">
                           di {author?.name ?? 'Utente'} · {u.likes} apprezzamenti
                           {u.adopted_by_venue ? <span className="adopted-tag" style={{ marginLeft: 8 }}>Fuori-menu adottato</span> : null}
+                          {closedChallenges.some((c) => c.challenge.winner_ugc_id === u.id) ? (
+                            <span className="winner-tag" style={{ marginLeft: 8 }}>Variante vincitrice della sfida</span>
+                          ) : u.challenge_id ? (
+                            <span className="challenge-tag" style={{ marginLeft: 8 }}>In gara nella sfida</span>
+                          ) : null}
                         </div>
                         <div className="diff-grid">
                           <div className="diff-col">
@@ -148,12 +172,18 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
             </div>
 
             {/* Composer UGC */}
-            <div className="panel">
+            <div className="panel" id="composer">
               <div className="panel-head">
                 <h3>Crea la tua variante</h3>
               </div>
               <div className="panel-body">
-                <UgcComposer recipeId={recipe.id} baseIngredients={recipe.ingredients} baseTechniques={recipe.techniques} />
+                <UgcComposer
+                  recipeId={recipe.id}
+                  baseIngredients={recipe.ingredients}
+                  baseTechniques={recipe.techniques}
+                  challengeId={challenge?.id ?? null}
+                  challengeTitle={challenge?.title ?? null}
+                />
               </div>
             </div>
 
@@ -220,6 +250,24 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
                 </p>
               </div>
             </div>
+
+            {closedChallenges.length > 0 ? (
+              <div className="panel">
+                <div className="panel-head">
+                  <h3>Sfide concluse</h3>
+                </div>
+                <div className="panel-body">
+                  {closedChallenges.map(({ challenge: c, winner }) => (
+                    <div key={c.id} style={{ borderBottom: '1.5px solid var(--paper-2)', paddingBottom: 10, marginBottom: 10 }}>
+                      <b style={{ fontSize: 14 }}>{c.title}</b>
+                      <div className="t-meta">
+                        {winner ? `Vincitrice: «${winner.title}» di ${state.users.find((u) => u.id === winner.author_user_id)?.name ?? 'utente'}` : 'Sfida chiusa'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="panel">
               <div className="panel-head">

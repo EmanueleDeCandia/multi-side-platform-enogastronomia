@@ -6,9 +6,9 @@ gap trovati su **referral marketing** e **tracciabilità invitanti/invitati**.
 
 Legenda: **I** = implementato e verificato · **P** = parziale (funziona, manca una parte della specifica) · **M** = mancante.
 
-**Sintesi**: 51 requisiti verificati → 35 implementati (69%), 13 parziali (25%), 3 mancanti (6%).
-Avanzamento ponderato (parziali al 50%): **81%**. Le 3 lacune residue sono concentrate
-in: Sfide di Variazione B2B, showcooking/giurie popolari, itinerari generati dinamicamente.
+**Sintesi**: 51 requisiti verificati → 36 implementati (71%), 13 parziali (25%), 2 mancanti (4%).
+Avanzamento ponderato (parziali al 50%): **83%**. Le 2 lacune residue sono concentrate
+in: showcooking/giurie popolari e itinerari generati dinamicamente.
 
 ---
 
@@ -60,7 +60,7 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | 4 | Inviti VIP nominativi con attribution | **I** | `/api/invites/vip`, pannello dashboard, token firmato |
 | 5 | Degustazione tecnica + valutazione certificata dopo accettazione | **I** | `/api/invites/accept`, `/api/press/booking`, `/api/press/evaluate` |
 | 6 | QR on-premise (tavolo/camera) e ingresso nel funnel | **I** | Generazione in dashboard e scheda ricetta, **QR ora contiene un URL** `/t/<token>` con pagina di voto |
-| 7 | Sfide di Variazione lanciate dal ristoratore | **M** | Non implementate: il composer UGC non è agganciato a un brief/obiettivo della struttura |
+| 7 | Sfide di Variazione lanciate dal ristoratore | **I** | Modello `VariationChallenge`, creazione e premiazione in `/dashboard`, banner in scheda ricetta, composer agganciato, adozione fuori-menu con badge "Migliore Variante" |
 | 8 | Punteggio composto (voti + UGC + VIP + tecnica) | **I** | `recipeScores`, classifica in home, test dedicati |
 | 9 | Vetrina/badge vincitore e posizionamento prioritario | **P** | Leaderboard e visibility score presenti; manca la gestione editoriale della vetrina/newsletter |
 | 10 | Media amplification / press coverage | **P** | Press kit dinamico presente; manca l'invio/composizione dei comunicati |
@@ -132,9 +132,25 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 
 ---
 
-## 3. Test automatici
+## 3. Sfide di Variazione (§3.2) — implementate in questa iterazione
 
-`npm test` → **34/34 verdi**, `npm run build` e `npm run typecheck` puliti.
+La struttura lancia un brief su una propria ricetta; gli utenti candidano la variante
+dalla scheda ricetta; la struttura premia la migliore (o vince la più apprezzata),
+che entra nel fuori-menu con menzione dell'autore e badge.
+
+| Aspetto | Implementazione |
+| --- | --- |
+| Modello | `VariationChallenge` (venue, ricetta, brief, scadenza, stato, vincitrice) + `challenge_id` su `UgcVariation` |
+| Regole | una sola sfida aperta per ricetta; solo la struttura proprietaria (o admin) può lanciare/chiudere; si partecipa solo a sfide aperte sulla ricetta corretta |
+| API | `GET/POST /api/challenges`, `POST /api/challenges/[id]/close`, `challenge_id` accettato da `POST /api/ugc` |
+| Dashboard | pannello sfide con partecipanti, like, stato, form di lancio e pulsante "Premia la migliore" |
+| Scheda ricetta | banner con brief/scadenza/partecipanti, CTA al composer, tag "In gara nella sfida" e "Variante vincitrice", sezione "Sfide concluse" |
+| Premiazione | adozione fuori-menu, menzione dell'autore, badge `CHALLENGE_WINNER` ("Migliore Variante"), XP |
+| Test | 12 nuovi test (lancio, autorizzazioni, partecipazione, chiusura, forzatura vincitrice, errori) |
+
+## 4. Test automatici
+
+`npm test` → **46/46 verdi**, `npm run build` e `npm run typecheck` puliti.
 
 | Area | Test |
 | --- | --- |
@@ -144,16 +160,16 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 | Punteggio composto | formula e confronto tra ricette |
 | UGC | creazione, diff, adozione fuori-menu, Community Chef |
 | Voucher | riscatto atomico, doppio uso, token manomesso, voucher di circuito, struttura votata |
+| Sfide di Variazione | lancio, autorizzazioni, partecipazione vincolata, premiazione, adozione, badge |
 | Anti-frode | voto unico, auto-referral, max 3 account per dispositivo |
 | Client | storage bloccato nell'iframe, retry su 401, propagazione errori |
 
 ---
 
-## 4. Lacune residue e proposta
+## 5. Lacune residue e proposta
 
 | Priorità | Lacuna | Sforzo | Proposta |
 | --- | --- | --- | --- |
-| Alta | **Sfide di Variazione** (brief per ricetta lanciato dalla struttura) | ~1 iterazione | Modello `VariationChallenge` + creazione in dashboard + banner in scheda ricetta + filtro UGC per sfida |
 | Alta | **Composer ricetta B2B completo** (ingredienti → produttore, tecniche, allergeni) | ~1 iterazione | Form strutturato con righe ingrediente e catalogo produttori |
 | Media | **Upload file** foto/video con storage S3-compatibile | dipende dall'harness | Oggi media URL; predisposto il campo `media_urls` |
 | Media | **Itinerari dinamici** dalle ricette votate | ~0,5 iterazione | Endpoint che ordina tappe per provincia votata e collega le esperienze |
@@ -164,18 +180,19 @@ nessun certificato realmente verificabile (le hash erano stringhe tronche finte)
 
 ---
 
-## 5. Struttura tecnica rilevante
+## 6. Struttura tecnica rilevante
 
 ```
 src/lib/domain.ts      token HMAC, statistica referral, tier, albero, uplink, KPI, certificati, punteggi
 src/lib/service.ts     validazione tracciata, voucher/struttura, grafo, leaderboard, verifica certificati, catalizzatore
 src/lib/seed.ts        SCHEMA_VERSION, 12 ricette, grafo con pending/validated, certificati firmati
 src/app/referral       hub referral (link, QR, albero, audit, Hall of Fame, certificati)
+src/app/api/challenges sfide di Variazione (lancio, lista con statistiche, premiazione)
 src/app/invito/[code]  landing invito con OpenGraph
 src/app/verifica/[hash] verifica pubblica certificato
 src/app/t/[token]      scansione QR tavolo → voto
 src/app/v/[token]      scansione QR voucher → riscatto atomico
-tests/                 34 test (domain, referral, client)
+tests/                 46 test (domain, referral, challenges, client)
 ```
 
 Persistenza: `data/db.json` con `schema_version` (reset automatico al cambio schema);

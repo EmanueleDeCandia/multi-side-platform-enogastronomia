@@ -29,6 +29,20 @@ interface Ugc {
   author: { name: string } | null;
 }
 
+interface Challenge {
+  id: string;
+  recipe_id: string;
+  title: string;
+  brief: string;
+  status: 'open' | 'closed';
+  deadline: string;
+  winner_ugc_id: string | null;
+  recipe: { id: string; title: string } | null;
+  stats: { participants: number; likes: number };
+  winner: { id: string; title: string } | null;
+  winnerAuthor: { name: string } | null;
+}
+
 interface Analytics {
   recipes: number;
   votes: number;
@@ -52,6 +66,13 @@ export default function DashboardPage() {
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
+  const [challenges, setChallenges] = useState<Challenge[]>([]);
+
+  // Form sfida di variazione
+  const [chRecipe, setChRecipe] = useState('');
+  const [chTitle, setChTitle] = useState('');
+  const [chBrief, setChBrief] = useState('');
+  const [chDeadline, setChDeadline] = useState('');
 
   // Form invito VIP
   const [vipEmail, setVipEmail] = useState('');
@@ -81,6 +102,9 @@ export default function DashboardPage() {
     ]);
     setVenues(v.venues);
     const mine = r.recipes.filter((x) => x.venue_id === vid);
+    api<{ challenges: Challenge[] }>(`/api/challenges?venue_id=${vid}`)
+      .then((d) => setChallenges(d.challenges))
+      .catch(() => setChallenges([]));
     setRecipes(mine);
     setUgc(u.variations.filter((x) => mine.some((m) => m.id === x.base_recipe_id)));
     setAnalytics(a.analytics);
@@ -152,6 +176,44 @@ export default function DashboardPage() {
     try {
       await api(`/api/ugc/${id}/adopt`, { method: 'POST', body: JSON.stringify({ venue_id: venueId }) });
       setMsg('Variante adottata come fuori-menu.');
+      load(venueId);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const launchChallenge = async () => {
+    setError('');
+    setMsg('');
+    try {
+      await api('/api/challenges', {
+        method: 'POST',
+        body: JSON.stringify({
+          venue_id: venueId,
+          recipe_id: chRecipe,
+          title: chTitle,
+          brief: chBrief,
+          deadline: chDeadline,
+        }),
+      });
+      setMsg('Sfida di Variazione pubblicata: gli utenti possono candidare la loro variante.');
+      setChTitle('');
+      setChBrief('');
+      setChDeadline('');
+      load(venueId);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const closeChallenge = async (id: string) => {
+    setError('');
+    try {
+      const d = await api<{ winner: { title: string }; author: { name: string } | null }>(`/api/challenges/${id}/close`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setMsg(`Sfida chiusa: «${d.winner.title}» diventa fuori-menu${d.author ? ` con menzione di ${d.author.name}` : ''}.`);
       load(venueId);
     } catch (e) {
       setError((e as Error).message);
@@ -284,6 +346,78 @@ export default function DashboardPage() {
                     </div>
                   ))
                 )}
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-head"><h3>Sfide di Variazione</h3></div>
+              <div className="panel-body">
+                {challenges.length === 0 ? (
+                  <div className="empty">Nessuna sfida lanciata su questa struttura</div>
+                ) : (
+                  challenges.map((c) => (
+                    <div className="challenge-row" key={c.id}>
+                      <div style={{ flex: 1, minWidth: 200 }}>
+                        <b>{c.title}</b>
+                        <div className="t-meta">
+                          {c.recipe?.title} · {c.stats.participants} varianti · {c.stats.likes} like · scadenza{' '}
+                          {new Date(c.deadline).toLocaleDateString('it-IT')}
+                        </div>
+                        {c.winner ? (
+                          <div className="t-meta">
+                            Vincitrice: «{c.winner.title}» di {c.winnerAuthor?.name ?? 'utente'}
+                          </div>
+                        ) : null}
+                      </div>
+                      <span className={`status-pill ${c.status === 'open' ? 'pending' : 'ok'}`}>
+                        {c.status === 'open' ? 'aperta' : 'chiusa'}
+                      </span>
+                      {c.status === 'open' ? (
+                        <button
+                          className="btn small primary"
+                          onClick={() => closeChallenge(c.id)}
+                          disabled={c.stats.participants === 0}
+                        >
+                          Premia la migliore
+                        </button>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+
+                <div className="challenge-form">
+                  <div className="form-grid">
+                    <div className="field">
+                      <label htmlFor="ch-recipe">Ricetta della sfida</label>
+                      <select id="ch-recipe" value={chRecipe} onChange={(e) => setChRecipe(e.target.value)}>
+                        <option value="">Seleziona…</option>
+                        {recipes.map((r) => (
+                          <option key={r.id} value={r.id}>{r.title}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="ch-deadline">Scadenza</label>
+                      <input id="ch-deadline" type="date" value={chDeadline} onChange={(e) => setChDeadline(e.target.value)} />
+                    </div>
+                    <div className="field full">
+                      <label htmlFor="ch-title">Titolo della sfida</label>
+                      <input id="ch-title" value={chTitle} onChange={(e) => setChTitle(e.target.value)} placeholder="Es. Calcioni in versione vegetariana" />
+                    </div>
+                    <div className="field full">
+                      <label htmlFor="ch-brief">Brief per la community</label>
+                      <textarea id="ch-brief" value={chBrief} onChange={(e) => setChBrief(e.target.value)} placeholder="Cosa vuoi far sperimentare: ingredienti, tecniche, vincoli…" />
+                    </div>
+                  </div>
+                  <button
+                    className="btn small primary"
+                    style={{ marginTop: 10 }}
+                    disabled={!chRecipe || chTitle.trim().length < 5 || !chDeadline}
+                    onClick={launchChallenge}
+                  >
+                    Lancia la sfida
+                  </button>
+                </div>
               </div>
             </div>
 

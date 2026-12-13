@@ -10,6 +10,8 @@ interface Props {
   recipeId: string;
   baseIngredients: Ingredient[];
   baseTechniques: string[];
+  challengeId?: string | null;
+  challengeTitle?: string | null;
 }
 
 const TECHNIQUE_OPTIONS = [
@@ -29,7 +31,13 @@ const PROVINCES: Ingredient['province'][] = ['PU', 'AN', 'MC', 'FM', 'AP'];
 
 const CERTIFICATIONS: Array<NonNullable<Ingredient['certification']>> = ['DOP', 'IGP', 'DOCG', 'DOC', 'Slow Food', 'Locale'];
 
-export default function UgcComposer({ recipeId, baseIngredients, baseTechniques }: Props) {
+export default function UgcComposer({
+  recipeId,
+  baseIngredients,
+  baseTechniques,
+  challengeId = null,
+  challengeTitle = null,
+}: Props) {
   const router = useRouter();
   const [title, setTitle] = useState('');
   const [ingredients, setIngredients] = useState<Ingredient[]>(baseIngredients);
@@ -87,6 +95,7 @@ export default function UgcComposer({ recipeId, baseIngredients, baseTechniques 
           modified_techniques: techniques,
           tasting_notes: notes.trim(),
           media_urls: media.map((m) => m.trim()).filter(Boolean),
+          challenge_id: challengeId,
         }),
       });
       setDone({ id: d.variation.id, title: d.variation.title, badge: d.newBadge?.label ?? null });
@@ -103,6 +112,17 @@ export default function UgcComposer({ recipeId, baseIngredients, baseTechniques 
 
   return (
     <div>
+      {challengeId && challengeTitle ? (
+        <div className="challenge-banner" style={{ marginBottom: 14 }}>
+          <div>
+            <span className="challenge-tag">Sfida di Variazione</span>
+            <b style={{ display: 'block', fontSize: 16, marginTop: 4 }}>{challengeTitle}</b>
+            <span style={{ fontSize: 12, fontWeight: 700 }}>
+              La variante partecipa alla sfida della struttura: se vince diventa fuori-menu con il tuo nome.
+            </span>
+          </div>
+        </div>
+      ) : null}
       <div className="form-grid">
         <div className="field full">
           <label htmlFor="ugc-title">Titolo della tua variante</label>

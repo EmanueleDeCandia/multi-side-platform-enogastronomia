@@ -8,6 +8,7 @@ import type {
   RewardVoucher,
   Tier,
   User,
+  VariationChallenge,
 } from './types';
 import {
   averageTechnicalScore,
@@ -293,12 +294,25 @@ export function createUgc(
     modifiedTechniques: string[];
     tastingNotes: string;
     mediaUrls: string[];
+    challengeId?: string | null;
   },
 ) {
   const author = state.users.find((u) => u.id === input.authorId);
   if (!author) return { ok: false as const, reason: 'autore non trovato' };
   const base = state.recipes.find((r) => r.id === input.baseRecipeId);
   if (!base) return { ok: false as const, reason: 'ricetta base non trovata' };
+
+  // Sfida di Variazione: si può partecipare solo a sfide aperte sulla ricetta
+  let challengeId: string | null = null;
+  if (input.challengeId) {
+    const challenge = state.variationChallenges.find((c) => c.id === input.challengeId);
+    if (!challenge) return { ok: false as const, reason: 'sfida non trovata' };
+    if (challenge.recipe_id !== input.baseRecipeId) {
+      return { ok: false as const, reason: 'la sfida non riguarda questa ricetta' };
+    }
+    if (challenge.status !== 'open') return { ok: false as const, reason: 'sfida già chiusa' };
+    challengeId = challenge.id;
+  }
 
   const variation = {
     id: newId('ugc'),
@@ -316,6 +330,7 @@ export function createUgc(
     tasting_notes: input.tastingNotes,
     media_urls: input.mediaUrls,
     adopted_by_venue: false,
+    challenge_id: challengeId,
     likes: 0,
     created_at: new Date().toISOString(),
   };
@@ -636,4 +651,109 @@ export function communityCatalysts(state: DbState): Record<string, number> {
     counts[v.id] = state.ugcVariations.filter((u) => ids.has(u.base_recipe_id)).length;
   }
   return counts;
+}
+
+// ── Sfide di Variazione (§3.2) ───────────────────────────────────────────────
+
+export function challengeStats(state: DbState, challengeId: string) {
+  const entries = state.ugcVariations.filter((u) => u.challenge_id === challengeId);
+  const ranked = [...entries].sort((a, b) => b.likes - a.likes);
+  return {
+    participants: entries.length,
+    likes: entries.reduce((sum, u) => sum + u.likes, 0),
+    leader: ranked[0] ?? null,
+    entries,
+  };
+}
+
+export function listChallenges(state: DbState) {
+  return state.variationChallenges
+    .map((c) => {
+      const recipe = state.recipes.find((r) => r.id === c.recipe_id) ?? null;
+      const venue = state.venues.find((v) => v.id === c.venue_id) ?? null;
+      const stats = challengeStats(state, c.id);
+      const winner = c.winner_ugc_id
+        ? state.ugcVariations.find((u) => u.id === c.winner_ugc_id) ?? null
+        : null;
+      const winnerAuthor = winner ? state.users.find((u) => u.id === winner.author_user_id) ?? null : null;
+      return { ...c, recipe, venue, stats: { participants: stats.participants, likes: stats.likes }, winner, winnerAuthor };
+    })
+    .sort((a, b) => (a.status === b.status ? (a.created_at < b.created_at ? 1 : -1) : a.status === 'open' ? -1 : 1));
+}
+
+export function createChallenge(
+  state: DbState,
+  input: { venueId: string; recipeId: string; title: string; brief: string; deadline: string; actorId: string },
+): { ok: boolean; reason?: string; challenge?: VariationChallenge } {
+  const venue = state.venues.find((v) => v.id === input.venueId);
+  if (!venue) return { ok: false, reason: 'struttura non trovata' };
+  const actor = state.users.find((u) => u.id === input.actorId);
+  if (!actor) return { ok: false, reason: 'utente non trovato' };
+  if (venue.owner_user_id !== actor.id && actor.role !== 'admin') {
+    return { ok: false, reason: 'solo la struttura proprietaria può lanciare la sfida' };
+  }
+  const recipe = state.recipes.find((r) => r.id === input.recipeId);
+  if (!recipe || recipe.venue_id !== input.venueId) {
+    return { ok: false, reason: 'la ricetta non appartiene a questa struttura' };
+  }
+  if (!input.title.trim() || input.title.trim().length < 5) {
+    return { ok: false, reason: 'titolo della sfida troppo corto' };
+  }
+  if (state.variationChallenges.some((c) => c.recipe_id === input.recipeId && c.status === 'open')) {
+    return { ok: false, reason: 'esiste già una sfida aperta su questa ricetta' };
+  }
+  const challenge: VariationChallenge = {
+    id: newId('ch'),
+    venue_id: input.venueId,
+    recipe_id: input.recipeId,
+    title: input.title.trim(),
+    brief: input.brief.trim(),
+    status: 'open',
+    deadline: input.deadline,
+    winner_ugc_id: null,
+    created_at: new Date().toISOString(),
+  };
+  state.variationChallenges.push(challenge);
+  persistSoon(state);
+  return { ok: true, challenge };
+}
+
+/**
+ * Chiusura della sfida: la struttura sceglie la variante migliore (o vince la
+ * più apprezzata). La variante diventa fuori-menu con menzione nominativa
+ * dell'autore e l'autore riceve il badge "Migliore Variante".
+ */
+export function closeChallenge(
+  state: DbState,
+  challengeId: string,
+  winnerUgcId?: string,
+) {
+  const challenge = state.variationChallenges.find((c) => c.id === challengeId);
+  if (!challenge) return { ok: false as const, reason: 'sfida non trovata' };
+  if (challenge.status === 'closed') return { ok: false as const, reason: 'sfida già chiusa' };
+  const stats = challengeStats(state, challengeId);
+  const winner = winnerUgcId
+    ? stats.entries.find((u) => u.id === winnerUgcId)
+    : stats.leader;
+  if (!winner) return { ok: false as const, reason: 'nessuna variante in gara: impossibile premiare' };
+
+  challenge.status = 'closed';
+  challenge.winner_ugc_id = winner.id;
+  winner.adopted_by_venue = true;
+
+  const recipe = state.recipes.find((r) => r.id === challenge.recipe_id);
+  if (recipe && !recipe.fuori_menu.includes(winner.title)) recipe.fuori_menu.push(winner.title);
+
+  const author = state.users.find((u) => u.id === winner.author_user_id);
+  const badge = author
+    ? issueBadge(state, author.id, 'CHALLENGE_WINNER', 'Migliore Variante', 'impact_distinction', {
+        challenge_id: challenge.id,
+        ugc_id: winner.id,
+        recipe_id: challenge.recipe_id,
+      })
+    : null;
+  if (author) author.xp_points += xpForAction('ugc');
+
+  persistSoon(state);
+  return { ok: true as const, challenge, winner, author, badge };
 }

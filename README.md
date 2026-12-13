@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 34 test (dominio, referral, client) con node:test + tsx
+npm test           # 46 test (dominio, referral, sfide, client) con node:test + tsx
 npm run typecheck
 npm run build
 ```
@@ -22,7 +22,7 @@ npm run build
 
 | Lato | Superficie | Cosa fa |
 | --- | --- | --- |
-| Ristoratori / hotel | `/dashboard` | Ricette in gara e Menu Lab, inviti VIP nominativi, QR tavolo/camera, riscatto voucher, adozione varianti UGC come fuori-menu, analytics e micro-survey |
+| Ristoratori / hotel | `/dashboard` | Ricette in gara e Menu Lab, **Sfide di Variazione** con premiazione, inviti VIP nominativi, QR tavolo/camera, riscatto voucher, adozione varianti UGC come fuori-menu, analytics e micro-survey |
 | Votanti / Community Chef | `/`, `/ricetta/[id]`, `/iscriviti`, `/profilo` | Voto, variante Re-Cook, tracker referral, badge, voucher QR, status Community Chef |
 | Opinion leader / stampa / chef pro | `/stampa` | Accreditamento, scheda tecnica ponderata, press kit dinamico, prenotazione tavola stampa, accettazione invito VIP |
 | Organizzatori / territorio | `/`, `/lab` | Esperienze turistiche (5 categorie), feature flag A/B, metriche virali e di redemption |
@@ -62,7 +62,16 @@ GET  /api/lab/flags                 POST /api/lab/flags
 POST /api/lab/survey                GET  /api/venues/[id]/analytics
 POST /api/venues/[id]/qr
 GET  /api/referral/me               GET  /api/referral/leaderboard
+GET  /api/challenges                POST /api/challenges
+POST /api/challenges/[id]/close
 ```
+
+### Sfide di Variazione
+
+La struttura lancia un brief su una propria ricetta (`POST /api/challenges`); gli
+utenti candidano la variante dalla scheda ricetta (`challenge_id` in `POST /api/ugc`);
+la struttura premia la migliore (`POST /api/challenges/[id]/close`), che entra nel
+fuori-menu della ricetta con badge "Migliore Variante" per l'autore.
 
 ## Dati seed
 
