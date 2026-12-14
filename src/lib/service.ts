@@ -3,7 +3,10 @@
 import type {
   Badge,
   Campaign,
+  CampaignExperiment,
+  CampaignExperimentMetric,
   CampaignKind,
+  ExperimentVariant,
   DbState,
   Recipe,
   ReferralEdge,
@@ -56,6 +59,14 @@ import {
   weightedTechnicalScore,
   xpForAction,
 } from './domain';
+import {
+  experimentIsLive,
+  fnv1a32,
+  pickVariant,
+  relativeLift,
+  stableBucket,
+  twoProportionConfidence,
+} from './experiment';
 import { db, persistSoon } from './store';
 import {
   accountContext,
@@ -67,6 +78,8 @@ import {
   type AccountContext,
   type PublicUser,
 } from './authz';
+
+export type { CampaignExperimentMetric };
 
 export function usersById(state: DbState): Map<string, User> {
   return new Map(state.users.map((u) => [u.id, u]));
@@ -179,6 +192,8 @@ export interface CampaignMetrics {
   budgetEur: number;
   budgetUsed: number;
   budgetLeft: number;
+  /** MF-12: quadro dell'esperimento A/B, null se la campagna non ne ha uno. */
+  experiment: CampaignExperimentSummary | null;
 }
 
 export function campaignMetrics(state: DbState, campaign: Campaign): CampaignMetrics {
@@ -220,6 +235,7 @@ export function campaignMetrics(state: DbState, campaign: Campaign): CampaignMet
     budgetEur: campaign.budget_eur,
     budgetUsed,
     budgetLeft,
+    experiment: campaignExperimentResults(state, campaign),
   };
 }
 
@@ -296,6 +312,7 @@ export function createCampaign(
     reward_cap: Math.round(input.rewardCap),
     status: 'active',
     created_at: now.toISOString(),
+    experiment: null,
   };
   state.campaigns.push(campaign);
   logEvent(state, 'campaign_created', {
@@ -335,6 +352,443 @@ export function updateCampaign(
   });
   persistSoon(state);
   return { ok: true, campaign };
+}
+
+
+// ── MF-12: sperimentazione A/B delle campagne ────────────────────────────────
+
+export const EXPERIMENT_METRIC_LABELS: Record<CampaignExperimentMetric, string> = {
+  conversion_rate: 'Tasso di validazione degli inviti',
+  revenue: 'Fatturato per invito',
+  reward_redemption: 'Riscatto dei premi',
+};
+
+export const EXPERIMENT_DEFAULT_HEADLINES: Record<ExperimentVariant, string> = {
+  A: 'Entra nel concorso, vota le ricette delle Marche e sblocca il premio di benvenuto.',
+  B: 'Il tuo invito vale subito: vota una ricetta e ricevi il premio di benvenuto maggiorato.',
+};
+
+export interface CampaignExperimentInput {
+  splitBPct?: number;
+  primaryMetric?: CampaignExperimentMetric;
+  sampleGoal?: number;
+  headlineA?: string;
+  headlineB?: string;
+  labelA?: string;
+  labelB?: string;
+  welcomePctA?: number;
+  welcomePctB?: number;
+}
+
+export interface CampaignExperimentPatch {
+  status?: 'running' | 'paused' | 'ended';
+  splitBPct?: number;
+  sampleGoal?: number;
+  winner?: ExperimentVariant | null;
+  headlineA?: string;
+  headlineB?: string;
+  labelB?: string;
+  welcomePctB?: number;
+}
+
+export interface CampaignExperimentVariantResult {
+  variant: ExperimentVariant;
+  label: string;
+  headline: string;
+  welcome_pct: number;
+  exposures: number;
+  invites: number;
+  validated: number;
+  bookings: number;
+  revenue: number;
+  rewards_issued: number;
+  rewards_redeemed: number;
+  /** Numeratore e denominatore della metrica primaria (per il test statistico). */
+  converted: number;
+  total: number;
+  rate_pct: number;
+  revenue_per_invite: number;
+}
+
+export interface CampaignExperimentSummary {
+  id: string;
+  campaign_id: string;
+  campaign_code: string;
+  status: CampaignExperiment['status'];
+  split_b_pct: number;
+  primary_metric: CampaignExperimentMetric;
+  primary_metric_label: string;
+  sample_goal: number;
+  started_at: string;
+  updated_at: string;
+  ended_at: string | null;
+  winner: ExperimentVariant | null;
+  variants: { A: CampaignExperimentVariantResult; B: CampaignExperimentVariantResult };
+  exposures: number;
+  leader: ExperimentVariant | null;
+  lift_pct: number | null;
+  confidence: number;
+  samples_ready: boolean;
+  recommendation: string;
+}
+
+export function findCampaign(state: DbState, idOrCode: string): Campaign | null {
+  const key = normalizeReferralCode(idOrCode);
+  return (
+    state.campaigns.find(
+      (c) => c.id === idOrCode || (key.length >= 4 && normalizeReferralCode(c.code) === key),
+    ) ?? null
+  );
+}
+
+/** Permesso di gestione campagna: organizzazione, referrer o struttura titolare. */
+export function canManageCampaign(state: DbState, actor: User, campaign: Campaign): boolean {
+  if (isAdmin(actor)) return true;
+  if (campaign.referrer_user_id === actor.id) return true;
+  return campaign.venue_id ? canManageVenue(state, actor, campaign.venue_id) : false;
+}
+
+/** Variante stabile per una chiave visitatore, solo con esperimento in corso. */
+export function experimentVariantFor(campaign: Campaign | null | undefined, key: string): ExperimentVariant | null {
+  if (!campaign?.experiment || !experimentIsLive(campaign.experiment)) return null;
+  return pickVariant(campaign.experiment.id, key, campaign.experiment.split_b_pct);
+}
+
+/**
+ * Esposizione dell'invitato alla landing di campagna: assegna la variante e
+ * registra l'evento una sola volta per visitatore (chiave hashata, nessun dato
+ * personale negli eventi).
+ */
+export function recordCampaignExperimentExposure(
+  state: DbState,
+  campaign: Campaign,
+  visitorKey: string,
+): {
+  ok: true;
+  experiment_id: string;
+  variant: ExperimentVariant;
+  label: string;
+  headline: string;
+  welcome_pct: number;
+  split_b_pct: number;
+  primary_metric: CampaignExperimentMetric;
+  repeated: boolean;
+} | { ok: false; reason: string } {
+  const experiment = campaign.experiment;
+  if (!experiment) return { ok: false, reason: 'nessun esperimento sulla campagna' };
+  if (!experimentIsLive(experiment)) return { ok: false, reason: 'esperimento non in corso' };
+  const key = (visitorKey || 'anonimo').trim().toLowerCase();
+  const variant = pickVariant(experiment.id, key, experiment.split_b_pct);
+  const config = experiment.variants[variant];
+  const visitor = fnv1a32(`${experiment.id}:${key}`).toString(16);
+  const repeated = state.marketingEvents.some(
+    (e) =>
+      e.type === 'experiment_exposed' &&
+      e.meta.experiment_id === experiment.id &&
+      e.meta.visitor === visitor,
+  );
+  if (!repeated) {
+    logEvent(state, 'experiment_exposed', {
+      userId: null,
+      code: campaign.code,
+      meta: {
+        experiment_id: experiment.id,
+        campaign_id: campaign.id,
+        variant,
+        bucket: stableBucket(experiment.id, key),
+        visitor,
+      },
+    });
+  }
+  return {
+    ok: true,
+    experiment_id: experiment.id,
+    variant,
+    label: config.label,
+    headline: config.headline,
+    welcome_pct: config.welcome_pct,
+    split_b_pct: experiment.split_b_pct,
+    primary_metric: experiment.primary_metric,
+    repeated,
+  };
+}
+
+function variantResult(
+  state: DbState,
+  experiment: CampaignExperiment,
+  campaignId: string,
+  variant: ExperimentVariant,
+): CampaignExperimentVariantResult {
+  const config = experiment.variants[variant];
+  const edges = state.referralEdges.filter(
+    (e) => e.campaign_id === campaignId && e.experiment_variant === variant,
+  );
+  const edgeIds = new Set(edges.map((e) => e.id));
+  const bookings = state.experienceBookings.filter(
+    (b) => b.status === 'booked' && b.referral_edge_id && edgeIds.has(b.referral_edge_id),
+  );
+  const revenue = Math.round(bookings.reduce((sum, b) => sum + b.amount_eur, 0) * 100) / 100;
+  const vouchers = state.vouchers.filter(
+    (v) => v.campaign_id === campaignId && v.experiment_variant === variant,
+  );
+  const validated = edges.filter((e) => e.status === 'validated').length;
+  const invites = edges.length;
+  let converted = validated;
+  let total = invites;
+  if (experiment.primary_metric === 'revenue') {
+    converted = bookings.length;
+    total = invites;
+  } else if (experiment.primary_metric === 'reward_redemption') {
+    converted = vouchers.filter((v) => v.status === 'redeemed').length;
+    total = vouchers.length;
+  }
+  const exposures = state.marketingEvents.filter(
+    (e) => e.type === 'experiment_exposed' && e.meta.experiment_id === experiment.id && e.meta.variant === variant,
+  ).length;
+  return {
+    variant,
+    label: config.label,
+    headline: config.headline,
+    welcome_pct: config.welcome_pct,
+    exposures,
+    invites,
+    validated,
+    bookings: bookings.length,
+    revenue,
+    rewards_issued: vouchers.length,
+    rewards_redeemed: vouchers.filter((v) => v.status === 'redeemed').length,
+    converted,
+    total,
+    rate_pct: total > 0 ? Math.round((converted / total) * 1000) / 10 : 0,
+    revenue_per_invite: invites > 0 ? Math.round((revenue / invites) * 100) / 100 : 0,
+  };
+}
+
+/** Quadro dell'esperimento: metriche per variante, lift, confidenza, verdetto. */
+export function campaignExperimentResults(state: DbState, campaign: Campaign): CampaignExperimentSummary | null {
+  const experiment = campaign.experiment;
+  if (!experiment) return null;
+  const a = variantResult(state, experiment, campaign.id, 'A');
+  const b = variantResult(state, experiment, campaign.id, 'B');
+  const confidence = twoProportionConfidence(a.converted, a.total, b.converted, b.total);
+  const samplesReady = a.total >= experiment.sample_goal && b.total >= experiment.sample_goal;
+  const lift = relativeLift(a.rate_pct, b.rate_pct);
+  const leader: ExperimentVariant | null =
+    a.total === 0 && b.total === 0 ? null : b.rate_pct === a.rate_pct ? null : b.rate_pct > a.rate_pct ? 'B' : 'A';
+  const ended = experiment.status === 'ended';
+  const winner = experiment.winner ?? null;
+  let recommendation: string;
+  if (experiment.status === 'paused') {
+    recommendation = 'Esperimento in pausa: le esposizioni sono sospese, i dati restano congelati.';
+  } else if (ended) {
+    recommendation = winner
+      ? `Esperimento concluso: vince la variante ${winner}. Applica la sua copy e il suo premio a tutta la campagna.`
+      : 'Esperimento concluso senza vincitore dichiarato: i dati non bastano o le varianti sono equivalenti.';
+  } else if (!samplesReady) {
+    recommendation = `Raccogli almeno ${experiment.sample_goal} inviti per variante: mancano ${Math.max(
+      0,
+      experiment.sample_goal - a.total,
+    )} ad A e ${Math.max(0, experiment.sample_goal - b.total)} a B.`;
+  } else if (confidence >= 95) {
+    recommendation = `Dati sufficienti: la variante ${leader} è avanti con il ${confidence}% di confidenza (lift ${lift ?? 0}%). Puoi concludere l'esperimento e dichiararla vincente.`;
+  } else {
+    recommendation = `Dati sufficienti ma confidenza ${confidence}% (< 95%): continua a raccogliere traffico prima di decidere.`;
+  }
+  return {
+    id: experiment.id,
+    campaign_id: campaign.id,
+    campaign_code: campaign.code,
+    status: experiment.status,
+    split_b_pct: experiment.split_b_pct,
+    primary_metric: experiment.primary_metric,
+    primary_metric_label: EXPERIMENT_METRIC_LABELS[experiment.primary_metric],
+    sample_goal: experiment.sample_goal,
+    started_at: experiment.started_at,
+    updated_at: experiment.updated_at,
+    ended_at: experiment.ended_at,
+    winner,
+    variants: { A: a, B: b },
+    exposures: a.exposures + b.exposures,
+    leader,
+    lift_pct: lift,
+    confidence,
+    samples_ready: samplesReady,
+    recommendation,
+  };
+}
+
+function cleanHeadline(raw: string | undefined, fallback: string): string | null {
+  const value = (raw ?? fallback).trim();
+  if (value.length < 8 || value.length > 120) return null;
+  return value;
+}
+
+/** Avvio dell'esperimento: split, metrica primaria, copy e premio delle varianti. */
+export function startCampaignExperiment(
+  state: DbState,
+  actor: User,
+  campaignKey: string,
+  input: CampaignExperimentInput = {},
+): { ok: true; experiment: CampaignExperiment } | { ok: false; reason: string } {
+  const campaign = findCampaign(state, campaignKey);
+  if (!campaign) return { ok: false, reason: 'campagna non trovata' };
+  if (!canManageCampaign(state, actor, campaign)) {
+    return { ok: false, reason: 'esperimento riservato alla campagna o all’organizzazione' };
+  }
+  if (campaign.experiment && campaign.experiment.status !== 'ended') {
+    return { ok: false, reason: 'esperimento già in corso: mettilo in pausa o concludilo' };
+  }
+  const split = input.splitBPct ?? 50;
+  if (!Number.isFinite(split) || split < 5 || split > 95) {
+    return { ok: false, reason: 'split della variante B fuori intervallo (5-95%)' };
+  }
+  const sampleGoal = Math.round(input.sampleGoal ?? 30);
+  if (!Number.isFinite(sampleGoal) || sampleGoal < 10 || sampleGoal > 100000) {
+    return { ok: false, reason: 'campione per variante non valido (minimo 10 inviti)' };
+  }
+  const metric: CampaignExperimentMetric = input.primaryMetric ?? 'conversion_rate';
+  if (!EXPERIMENT_METRIC_LABELS[metric]) return { ok: false, reason: 'metrica primaria non valida' };
+  const headlineA = cleanHeadline(input.headlineA, EXPERIMENT_DEFAULT_HEADLINES.A);
+  const headlineB = cleanHeadline(input.headlineB, EXPERIMENT_DEFAULT_HEADLINES.B);
+  if (!headlineA || !headlineB) return { ok: false, reason: 'testo della variante troppo corto o troppo lungo (8-120 caratteri)' };
+  const welcomeA = Math.round(input.welcomePctA ?? 10);
+  const welcomeB = Math.round(input.welcomePctB ?? 15);
+  for (const pct of [welcomeA, welcomeB]) {
+    if (!Number.isFinite(pct) || pct < 5 || pct > 30) {
+      return { ok: false, reason: 'premio di benvenuto della variante fuori intervallo (5-30%)' };
+    }
+  }
+  const labelA = (input.labelA ?? 'Controllo').trim().slice(0, 40) || 'Controllo';
+  const labelB = (input.labelB ?? 'Premio maggiorato').trim().slice(0, 40) || 'Premio maggiorato';
+  const now = new Date().toISOString();
+  const experiment: CampaignExperiment = {
+    id: newId('exp'),
+    status: 'running',
+    split_b_pct: Math.round(split),
+    primary_metric: metric,
+    sample_goal: sampleGoal,
+    variants: {
+      A: { key: 'A', label: labelA, headline: headlineA, welcome_pct: welcomeA },
+      B: { key: 'B', label: labelB, headline: headlineB, welcome_pct: welcomeB },
+    },
+    started_at: now,
+    updated_at: now,
+    ended_at: null,
+    winner: null,
+  };
+  campaign.experiment = experiment;
+  logEvent(state, 'experiment_started', {
+    userId: actor.id,
+    code: campaign.code,
+    meta: {
+      experiment_id: experiment.id,
+      campaign_id: campaign.id,
+      split_b_pct: experiment.split_b_pct,
+      primary_metric: experiment.primary_metric,
+      sample_goal: experiment.sample_goal,
+      welcome_a: welcomeA,
+      welcome_b: welcomeB,
+    },
+  });
+  persistSoon(state);
+  return { ok: true, experiment };
+}
+
+/** Pausa, ripresa, modifica dello split o conclusione con vincitore. */
+export function updateCampaignExperiment(
+  state: DbState,
+  actor: User,
+  campaignKey: string,
+  patch: CampaignExperimentPatch,
+): { ok: true; experiment: CampaignExperiment } | { ok: false; reason: string } {
+  const campaign = findCampaign(state, campaignKey);
+  if (!campaign) return { ok: false, reason: 'campagna non trovata' };
+  const experiment = campaign.experiment;
+  if (!experiment) return { ok: false, reason: 'nessun esperimento sulla campagna' };
+  if (!canManageCampaign(state, actor, campaign)) {
+    return { ok: false, reason: 'esperimento riservato alla campagna o all’organizzazione' };
+  }
+  if (experiment.status === 'ended') {
+    return { ok: false, reason: 'esperimento concluso: avviane uno nuovo per continuare a testare' };
+  }
+  if (patch.status === 'ended') {
+    if (patch.winner !== undefined && patch.winner !== null && !['A', 'B'].includes(patch.winner)) {
+      return { ok: false, reason: 'vincitore non valido' };
+    }
+    const now = new Date().toISOString();
+    experiment.status = 'ended';
+    experiment.ended_at = now;
+    experiment.updated_at = now;
+    const summary = campaignExperimentResults(state, campaign);
+    experiment.winner = patch.winner ?? (summary && summary.samples_ready ? summary.leader : null);
+    logEvent(state, 'experiment_concluded', {
+      userId: actor.id,
+      code: campaign.code,
+      meta: {
+        experiment_id: experiment.id,
+        campaign_id: campaign.id,
+        winner: experiment.winner,
+        confidence: summary?.confidence ?? null,
+        lift_pct: summary?.lift_pct ?? null,
+      },
+    });
+    persistSoon(state);
+    return { ok: true, experiment };
+  }
+  if (patch.status && !['running', 'paused'].includes(patch.status)) {
+    return { ok: false, reason: 'stato esperimento non valido' };
+  }
+  if (patch.splitBPct !== undefined) {
+    if (!Number.isFinite(patch.splitBPct) || patch.splitBPct < 5 || patch.splitBPct > 95) {
+      return { ok: false, reason: 'split della variante B fuori intervallo (5-95%)' };
+    }
+    experiment.split_b_pct = Math.round(patch.splitBPct);
+  }
+  if (patch.sampleGoal !== undefined) {
+    const goal = Math.round(patch.sampleGoal);
+    if (!Number.isFinite(goal) || goal < 10 || goal > 100000) {
+      return { ok: false, reason: 'campione per variante non valido (minimo 10 inviti)' };
+    }
+    experiment.sample_goal = goal;
+  }
+  if (patch.headlineA !== undefined) {
+    const clean = cleanHeadline(patch.headlineA, experiment.variants.A.headline);
+    if (!clean) return { ok: false, reason: 'testo della variante A non valido (8-120 caratteri)' };
+    experiment.variants.A.headline = clean;
+  }
+  if (patch.headlineB !== undefined) {
+    const clean = cleanHeadline(patch.headlineB, experiment.variants.B.headline);
+    if (!clean) return { ok: false, reason: 'testo della variante B non valido (8-120 caratteri)' };
+    experiment.variants.B.headline = clean;
+  }
+  if (patch.labelB !== undefined) {
+    const label = patch.labelB.trim();
+    if (!label) return { ok: false, reason: 'nome della variante B non valido' };
+    experiment.variants.B.label = label.slice(0, 40);
+  }
+  if (patch.welcomePctB !== undefined) {
+    const pct = Math.round(patch.welcomePctB);
+    if (!Number.isFinite(pct) || pct < 5 || pct > 30) {
+      return { ok: false, reason: 'premio della variante B fuori intervallo (5-30%)' };
+    }
+    experiment.variants.B.welcome_pct = pct;
+  }
+  if (patch.status) experiment.status = patch.status;
+  experiment.updated_at = new Date().toISOString();
+  logEvent(state, 'experiment_updated', {
+    userId: actor.id,
+    code: campaign.code,
+    meta: {
+      experiment_id: experiment.id,
+      campaign_id: campaign.id,
+      status: experiment.status,
+      split_b_pct: experiment.split_b_pct,
+      sample_goal: experiment.sample_goal,
+      welcome_b: experiment.variants.B.welcome_pct,
+    },
+  });
+  persistSoon(state);
+  return { ok: true, experiment };
 }
 
 // ── MF-09: lifecycle e comunicazioni transazionali (outbox email) ────────────
@@ -745,6 +1199,7 @@ function issueVouchers(state: DbState, user: User, tier: Tier | null): RewardVou
       used_on_booking_id: null,
       value_pct: t.reward_type === 'discount_20_percent' ? 20 : 100,
       campaign_id: null,
+      experiment_variant: null,
     };
     v.qr_token = signToken({ kind: 'voucher', voucher_id: v.id });
     state.vouchers.push(v);
@@ -789,6 +1244,10 @@ export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | 
     return null;
   }
   const now = new Date();
+  // MF-12: la variante A/B decide il valore del premio di benvenuto.
+  const variantKey = incoming.experiment_variant ?? null;
+  const variantCfg = campaign?.experiment && variantKey ? campaign.experiment.variants[variantKey] : null;
+  const welcomePct = variantCfg?.welcome_pct ?? 10;
   const voucher: RewardVoucher = {
     id: newId('vou'),
     user_id: user.id,
@@ -800,8 +1259,9 @@ export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | 
     redeemed_at: null,
     expires_at: addDays(now, VOUCHER_TTL_DAYS.welcome_10_percent),
     used_on_booking_id: null,
-    value_pct: 10,
+    value_pct: welcomePct,
     campaign_id: campaign?.id ?? null,
+    experiment_variant: variantKey,
   };
   voucher.qr_token = signToken({ kind: 'voucher', voucher_id: voucher.id });
   state.vouchers.push(voucher);
@@ -813,6 +1273,8 @@ export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | 
       reward_type: voucher.reward_type,
       reason: 'welcome',
       campaign_id: voucher.campaign_id,
+      value_pct: voucher.value_pct,
+      experiment_variant: voucher.experiment_variant,
     },
   });
   // MF-09: avviso all'invitato e, se la campagna è vicina al limite, al referente.
@@ -820,7 +1282,7 @@ export function grantWelcomeReward(state: DbState, user: User): RewardVoucher | 
     userId: user.id,
     kind: 'welcome_reward',
     dedupeKey: `welcome_reward:${voucher.id}`,
-    meta: { voucher_id: voucher.id, expires_at: voucher.expires_at, reward: 'premio di benvenuto -10%' },
+    meta: { voucher_id: voucher.id, expires_at: voucher.expires_at, reward: `premio di benvenuto -${welcomePct}%` },
   });
   if (campaign) {
     const used = campaignBudgetUsed(state, campaign.id);
@@ -967,6 +1429,8 @@ export function registerWithReferral(
   const resolved = code ? resolveCode(state, code) : { referrer: null, campaign: null };
   const referrer = resolved.referrer;
   const campaign = resolved.campaign;
+  // MF-12: la variante è stabile perché deriva dal device, come la landing.
+  const experimentVariant = experimentVariantFor(campaign, input.deviceId);
 
   const user: User = {
     id: newId('u'),
@@ -1010,6 +1474,7 @@ export function registerWithReferral(
         converted_at: null,
         attributed_venue_id: campaign?.venue_id ?? null,
         campaign_id: campaign?.id ?? null,
+        experiment_variant: experimentVariant,
       };
       state.referralEdges.push(edge);
       logEvent(state, 'register_with_code', {
@@ -1021,6 +1486,7 @@ export function registerWithReferral(
           referrer_id: referrer.id,
           campaign_id: campaign?.id ?? null,
           campaign_code: campaign?.code ?? null,
+          experiment_variant: edge.experiment_variant,
         },
       });
     }
@@ -1133,6 +1599,11 @@ export function claimReferral(
     converted_at: null,
     attributed_venue_id: opts.venueId ?? campaign?.venue_id ?? null,
     campaign_id: campaign?.id ?? opts.campaignId ?? null,
+    // MF-12: variante coerente con quella mostrata sulla landing della campagna.
+    experiment_variant: experimentVariantFor(
+      campaign ?? (opts.campaignId ? state.campaigns.find((c) => c.id === opts.campaignId) ?? null : null),
+      user.device_id,
+    ),
   };
   state.referralEdges.push(edge);
 
@@ -1155,6 +1626,7 @@ export function claimReferral(
       venue_id: opts.venueId ?? null,
       campaign_id: edge.campaign_id,
       campaign_code: campaign?.code ?? null,
+      experiment_variant: edge.experiment_variant,
     },
   });
   // MF-09: il referrer deve confermare il claim; se è già confermato non serve avvisarlo.
@@ -1506,6 +1978,7 @@ export function acceptVipInvite(state: DbState, token: string, userId: string) {
         converted_at: null,
         attributed_venue_id: null,
         campaign_id: null,
+        experiment_variant: null,
       });
     } else {
       existing.invited_role = invite.target_role;
@@ -2312,7 +2785,7 @@ export function resolveBookingBenefit(state: DbState, user: User, exp: TourismEx
     voucher,
     reason: voucher
       ? voucher.reward_type === 'welcome_10_percent'
-        ? 'premio di benvenuto 10% applicato'
+        ? `premio di benvenuto ${voucher.value_pct}% applicato`
         : 'premio 20% applicato'
       : blockedByCampaign
         ? 'budget campagna esaurito: premio non applicato'

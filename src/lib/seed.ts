@@ -9,7 +9,7 @@ import { signToken, newId } from './domain';
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -78,6 +78,7 @@ export function buildSeed(): DbState {
     status: 'pending' | 'validated' = 'validated',
     createdAt: string = NOW,
     campaignId: string | null = null,
+    experimentVariant: ReferralEdge['experiment_variant'] = null,
   ) => ({
     id: newId('edge'),
     referrer_id: referrer,
@@ -96,6 +97,7 @@ export function buildSeed(): DbState {
     converted_at: null as string | null,
     attributed_venue_id: null as string | null,
     campaign_id: campaignId,
+    experiment_variant: experimentVariant,
   });
 
   // MF-07: campagne con codice dedicato, budget sconti e cap premi.
@@ -105,30 +107,50 @@ export function buildSeed(): DbState {
       kind: 'show', referrer_user_id: 'u_ambasciatore', venue_id: 'v_bellini',
       starts_at: '2025-10-01T00:00:00.000Z', ends_at: '2027-06-30T23:59:59.000Z',
       budget_eur: 600, reward_cap: 40, status: 'active', created_at: NOW,
+      experiment: null,
     },
     {
       id: 'cmp_festival', code: 'FESTA1', name: 'Festival del Verdicchio di Treia',
       kind: 'festival', referrer_user_id: 'u_chef', venue_id: 'v_treia',
       starts_at: '2025-09-15T00:00:00.000Z', ends_at: '2027-09-15T23:59:59.000Z',
       budget_eur: 1200, reward_cap: 80, status: 'active', created_at: NOW,
+      // MF-12: esperimento A/B in corso — split 50/50, metrica = validazione inviti.
+      experiment: {
+        id: 'exp_festival_ab',
+        status: 'running',
+        split_b_pct: 50,
+        primary_metric: 'conversion_rate',
+        sample_goal: 30,
+        variants: {
+          A: { key: 'A', label: 'Controllo', headline: 'Entra nel concorso, vota le ricette delle Marche e sblocca il premio di benvenuto.', welcome_pct: 10 },
+          B: { key: 'B', label: 'Premio maggiorato', headline: 'Il tuo invito vale subito: vota una ricetta e ricevi il premio di benvenuto maggiorato al 15%.', welcome_pct: 15 },
+        },
+        started_at: '2025-11-05T09:00:00.000Z',
+        updated_at: '2025-11-05T09:00:00.000Z',
+        ended_at: null,
+        winner: null,
+      },
     },
     {
       id: 'cmp_ancillare', code: 'EVENT0', name: 'Evento ancillare: showcooking al mercato',
       kind: 'ancillary_event', referrer_user_id: 'u_votante', venue_id: 'v_conero',
       starts_at: '2025-10-10T00:00:00.000Z', ends_at: '2027-03-31T23:59:59.000Z',
       budget_eur: 300, reward_cap: 25, status: 'active', created_at: NOW,
+      experiment: null,
     },
     {
       id: 'cmp_cantine', code: 'CANT1N', name: 'Esperienza cantine: Verdicchio in cantina',
       kind: 'winery', referrer_user_id: 'u_mecenate', venue_id: 'v_campofilone',
       starts_at: '2025-11-01T00:00:00.000Z', ends_at: '2027-11-01T23:59:59.000Z',
       budget_eur: 900, reward_cap: 60, status: 'active', created_at: NOW,
+      experiment: null,
     },
     {
       id: 'cmp_hotel', code: 'A1BERG', name: 'Esperienza hotel partner: weekend nel Piceno',
       kind: 'hotel_partner', referrer_user_id: 'u_carismatico', venue_id: 'v_offida',
       starts_at: '2025-10-20T00:00:00.000Z', ends_at: '2027-05-31T23:59:59.000Z',
       budget_eur: 1500, reward_cap: 50, status: 'active', created_at: NOW,
+      experiment: null,
     },
   ];
 
@@ -143,7 +165,19 @@ export function buildSeed(): DbState {
     edge('u_c_f1', 'u_c_g1', 2),
     edge('u_c_f1', 'u_c_g2', 2),
     edge('u_c_f2', 'u_c_g3', 2),
-    ...[1, 2, 3, 4, 5, 6].map((i) => edge('u_chef', `u_h_f${i}`, 1, null, 'validated', NOW, i <= 3 ? 'cmp_festival' : null)),
+    ...Array.from({ length: 6 }, (_, i) =>
+      edge(
+        'u_chef',
+        `u_h_f${i + 1}`,
+        1,
+        null,
+        'validated',
+        NOW,
+        i < 3 ? 'cmp_festival' : null,
+        // MF-12: varianti assegnate in modo stabile nel seed dell'esperimento.
+        i < 3 ? (i % 2 === 0 ? 'A' : 'B') : null,
+      ),
+    ),
     edge('u_votante', 'u_a_f1', 1), // rete incrociata leggera
     // Tracciabilità completa: inviti in attesa di validazione (l'invitato non ha
     // ancora votato/pubblicato) e propagazione di 2° livello già verificata.
@@ -456,39 +490,40 @@ export function buildSeed(): DbState {
     {
       id: 'vou_1', user_id: 'u_ambasciatore', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_1' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null, experiment_variant: null,
     },
     {
       id: 'vou_2', user_id: 'u_mecenate', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_2' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null, experiment_variant: null,
     },
     {
       id: 'vou_3', user_id: 'u_mecenate', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_3' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null,
+      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null, experiment_variant: null,
     },
     {
       id: 'vou_4', user_id: 'u_carismatico', venue_id: null, reward_type: 'discount_20_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_4' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null,
+      expires_at: EXP_SOON, used_on_booking_id: null, value_pct: 20, campaign_id: null, experiment_variant: null,
     },
     {
       id: 'vou_5', user_id: 'u_carismatico', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_5' }), status: 'issued', issued_at: NOW, redeemed_at: null,
-      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null,
+      expires_at: '2027-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null, experiment_variant: null,
     },
     {
       // esempio di premio scaduto: non riutilizzabile, resta nel portafoglio per audit
       id: 'vou_6', user_id: 'u_mecenate', venue_id: null, reward_type: 'free_overnight_stay',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_6' }), status: 'expired', issued_at: '2024-11-01T10:00:00.000Z', redeemed_at: null,
-      expires_at: '2025-05-01T10:00:00.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null,
+      expires_at: '2025-05-01T10:00:00.000Z', used_on_booking_id: null, value_pct: 100, campaign_id: null, experiment_variant: null,
     },
     {
       // MF-07: premio di benvenuto finanziato dalla campagna spettacolo
       id: 'vou_7', user_id: 'u_a_f1', venue_id: 'v_bellini', reward_type: 'welcome_10_percent',
       qr_token: signToken({ kind: 'voucher', voucher_id: 'vou_7' }), status: 'issued', issued_at: NOW, redeemed_at: null,
       expires_at: '2026-12-31T23:59:59.000Z', used_on_booking_id: null, value_pct: 10, campaign_id: 'cmp_teatro',
+      experiment_variant: null,
     },
   ];
 
@@ -694,7 +729,22 @@ export function buildSeed(): DbState {
     experiences,
     experienceBookings,
     accreditations,
-    marketingEvents: [],
+    // MF-12: esposizioni demo dell'esperimento A/B sul festival (8 A / 6 B).
+    marketingEvents: Array.from({ length: 14 }, (_, i) => ({
+      id: `evt_exp_${i + 1}`,
+      type: 'experiment_exposed' as const,
+      user_id: null,
+      code: 'FESTA1',
+      channel: null,
+      at: `2025-11-${String(5 + (i % 6)).padStart(2, '0')}T10:${String(10 + i).padStart(2, '0')}:00.000Z`,
+      meta: {
+        experiment_id: 'exp_festival_ab',
+        campaign_id: 'cmp_festival',
+        variant: i < 8 ? 'A' : 'B',
+        bucket: (i * 7) % 100,
+        visitor: `demo_${i + 1}`,
+      },
+    })),
     notifications,
     notificationSettings,
     pressBookings: [],

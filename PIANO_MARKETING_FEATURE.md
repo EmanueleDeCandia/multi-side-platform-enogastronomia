@@ -23,7 +23,7 @@ Verifica sul codice del branch `arena/9957fc9e-multi-side-platform-enogastron` �
 | **MF-10** Dashboard marketing | ✅ | `/marketing`: KPI (inviti, validati, prenotazioni attribuite, fatturato, conversione, K-factor), filtro per canale, funnel, serie 14 giorni, eventi di funnel senza dati personali; pannello staff PIN/attribuzione in `/dashboard` | Export CSV e confronto periodi (W2) |
 | **MF-07** Codici di campagna | ✅ | 5 tipologie con codice dedicato (spettacolo `TEATR0`, festival `FESTA1`, evento ancillare `EVENT0`, esperienza cantine `CANT1N`, hotel partner `A1BERG`); `Campaign` con referrer, struttura, finestra, **budget sconti** e **cap premi**; il codice campagna vince sul codice personale e vale per iscrizione, claim e attribuzione staff; premio di benvenuto addebitato alla campagna con blocco su cap/budget (eventi `campaign_cap_reached`, `campaign_budget_exhausted`); `GET/POST /api/campaigns`, `PATCH /api/campaigns/[id]`; tabella "Per campagna" con budget bar nella dashboard e pannello di creazione in `/dashboard` | Date di campagna su misura e cap per singolo premio (W3) |
 | **MF-09** Lifecycle/email | ✅ | Outbox persistente `Notification` (8 tipi: claim ricevuto/confermato, invito validato, premio di benvenuto, premio in scadenza/usato, prenotazione confermata, alert budget campagna), template italiani senza emoji, chiave di idempotenza per evento, promemoria automatico a 7 giorni dalla scadenza, preferenze opt-in per categoria, stato `queued/sent/suppressed`; `GET /api/notifications`, `PATCH /api/notifications/settings`, `POST /api/notifications/dispatch`, `POST /api/notifications/read`; centro notifiche nel profilo (`/profilo#comunicazioni`) e contatori email nella dashboard marketing | Provider email reale (SMTP/API), retry e webhook di consegna, doppio opt-in GDPR |
-| **MF-12–14** | 🗓 | — | A/B, B2B, stagioni |
+| **MF-12** ✅ · **MF-13–14** 🗓 | — | A/B fatto; restano B2B e stagioni |
 
 **Scostamenti rispetto al piano**: (a) la conferma del claim è in-app (manca l'invio email, MF-09);
 (b) il beneficio 20% è **esclusivamente** il voucher consumato al checkout, quindi `bookingPrice`
@@ -230,7 +230,7 @@ Sforzo: S ≤ 3 giorni · M ≤ 2 settimane · L > 2 settimane.
 | **MF-09** | Lifecycle e promemoria | Next | Recuperare pending e premi non usati | Email/push: promemoria voto, scadenza premio, win-back, NPS | Pending→validated (+%), redemption (+%) | Sequenza attiva su coorte | M |
 | **MF-10** | Dashboard marketing | Next | Un'unica vista decisionale | Funnel invito→iscrizione→validazione→prenotazione, K-factor, LTV, top referrer, redemption | — | Dashboard con 5 KPI e filtro canale | M |
 | **MF-11** | Anti-frode referral | Now | Proteggere budget premi | Fingerprint device, OTP, cap per device/IP, anomaly detection, audit dei claim | Frode intercettata / tentativi | 100% dei claim con audit; account multipli bloccati | M |
-| **MF-12** | Sperimentazione premi | Later | Ottimizzare soglie e valore | A/B su soglie 3/5/10 e sul premio benvenuto, con metriche per variante | Incremento conversione per variante | Esperimento con assegnazione stabile | M |
+| **MF-12** | Sperimentazione premi | Next ✅ | Ottimizzare copy e valore del premio | A/B per campagna su copy della landing e premio di benvenuto, assegnazione stabile per device, metriche per variante, confidenza e vincitore | Incremento conversione per variante | Esperimento con assegnazione stabile | M |
 | **MF-13** | Co-marketing B2B | Later | Portare le strutture nel programma | Pacchetti “porta un amico” per struttura, visibilità premio, materiali | Prenotazioni per struttura / campagna | 3 strutture pilota | L |
 | **MF-14** | Gamification a stagioni | Later | Sostenere la retention | Leaderboard stagionali, sfide di variazione come leva referral, badge | Referral per stagione, retention | Stagione con classifica e premi | L |
 
@@ -278,7 +278,7 @@ Sforzo: S ≤ 3 giorni · M ≤ 2 settimane · L > 2 settimane.
 | **W0 — con il piano di implementazione** ✅ | MF-01, MF-02, MF-04, MF-05 (parte checkout), MF-11 (base) + P0 tecnici di `REVISIONE_PRODUZIONE.md` | Auth reale, Postgres, rate limit, eventi | Attribuzione corretta e misurabile, premi sotto controllo |
 | **W1 — 0–8 settimane dal go-live** ✅ | MF-03, MF-05 (riscatto), MF-06, MF-08, MF-10 | W0 | Conversioni in presenza catturate, dashboard marketing |
 | **W2 — 2–4 mesi** | MF-07 ✅, MF-09 ✅, MF-11 (avanzato) | W1, email transazionali | K-factor per campagna, lifecycle attivo |
-| **W3 — 4–6 mesi** | MF-12, MF-13, MF-14 | W2, volumi sufficienti | Ottimizzazione e scala B2B |
+| **W3 — 4–6 mesi** | MF-12 ✅, MF-13, MF-14 | W2, volumi sufficienti | Ottimizzazione e scala B2B |
 
 **Regola di sequenziamento**: nessuna campagna a pagamento prima di W0 completata; nessun aumento
 del valore dei premi prima che MF-04 renda misurabile il ROI.
@@ -287,6 +287,12 @@ del valore dei premi prima che MF-04 renda misurabile il ROI.
 > segue il modello delle appartenenze (`owner`, `manager`, `staff`): dashboard marketing solo
 > admin, campagne solo per le strutture gestite, dati personali esclusi dai payload.
 > Dettaglio in `STATO_IMPLEMENTAZIONE.md` §4-septies.
+>
+> **Nota A/B (dopo W3, MF-12)**: l'esperimento vive sulla campagna, non su una copia. Copy e
+> premio della variante sono gli stessi che l'invitato vede e riceve; l'assegnazione usa il
+> device come chiave stabile e le metriche sono calcolate sugli inviti attribuiti alla variante,
+> con confidenza a due proporzioni. Un esperimento concluso non si riapre: se ne avvia uno nuovo.
+> Dettaglio in `STATO_IMPLEMENTAZIONE.md` §4-octies.
 
 ---
 

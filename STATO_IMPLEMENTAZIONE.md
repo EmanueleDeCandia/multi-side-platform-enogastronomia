@@ -354,6 +354,30 @@ più email o `device_id` di altri utenti. Test: **159** totali (11 nuovi in `tes
 
 ---
 
+## 4-octies. Sperimentazione A/B delle campagne (MF-12)
+
+La campagna può essere trasformata in un esperimento controllato: due varianti della
+proposta (copy della landing + valore del premio di benvenuto), assegnazione **stabile**
+per device, metriche separate per variante, confidenza statistica e verdetto tracciato.
+
+| Aspetto | Implementazione | Evidenza |
+| --- | --- | --- |
+| Modello | `Campaign.experiment`: `CampaignExperiment` con `status` (`running`, `paused`, `ended`), `split_b_pct`, `primary_metric`, `sample_goal`, `variants{A,B}` (`label`, `headline`, `welcome_pct`), `started_at`, `ended_at`, `winner`; `ReferralEdge.experiment_variant` e `RewardVoucher.experiment_variant`; `SCHEMA_VERSION` 10 | seed: `cmp_festival` con esperimento in corso, split 50%, premio 10% (A) vs 15% (B), 14 esposizioni demo |
+| Assegnazione | `src/lib/experiment.ts`: hash FNV-1a su `esperimento:device`, bucket 0-99, `pickVariant` con split configurabile. Stessa chiave → stessa variante; il device è la chiave usata sia dalla landing sia dall'iscrizione | test: 20 chiamate sulla stessa chiave → 1 solo bucket; split 10/50/90 → quote 5-16% / 44-56% / 84-96% su 2.000 chiavi |
+| Esposizione | `POST /api/campaigns/[id]/experiment/assign` (pubblico, rate limit 60/min): restituisce variante, copy e premio; registra `experiment_exposed` una sola volta per visitatore, con chiave hashata (nessun dato personale) | test: seconda chiamata `repeated: true`, nessun nuovo evento; l'evento non contiene il device in chiaro |
+| Landing | `/invito/[code]` riconosce anche i codici campagna e mostra la copy della variante assegnata (`CampaignVariantBanner`), con fallback server-rendered | pagina live con codice `FESTA1` |
+| Premio per variante | `grantWelcomeReward` usa `variants[variant].welcome_pct` e scrive `value_pct` + `experiment_variant` sul voucher; lo sconto in prenotazione eredita il valore (`resolveBookingBenefit`) | test: variante B al 25% → voucher 25% e sconto 11,25 € su 45 €; motivazione "premio di benvenuto 25% applicato" |
+| Metriche per variante | `campaignExperimentResults`: esposizioni, inviti, validati, prenotazioni, fatturato, premi emessi/usati, tasso della metrica primaria, lift di B su A, confidenza (test z a due proporzioni), campione pronto, raccomandazione in italiano | seed: A 2 inviti / B 1 invito, 8 vs 6 esposizioni, confidenza ~50%, raccomandazione "mancano 28 ad A e 29 a B" |
+| Gestione | `POST /api/campaigns/[id]/experiment` (avvio con validazioni 5-95% split, campione ≥10, testi 8-120 caratteri, premio 5-30%), `PATCH` (pausa, ripresa, split, conclusione con vincitore automatico o forzato). Permessi: organizzazione, referrer della campagna, owner/manager della struttura | test: split 96, campione 5, testo corto, premio 40% e metrica inventata rifiutati; pausa sospende le esposizioni; concluso non si riapre |
+| Dashboard | Pannello A/B in `/dashboard` (per campagna, pulsante "A/B") e in `/marketing` (campagna selezionata): card A/B con metriche, confidenza, lift, raccomandazione e comandi; colonna "A/B" nella tabella campagne | pagine live con `cmp_festival` |
+| Audit | Eventi `experiment_started`, `experiment_exposed`, `experiment_updated`, `experiment_concluded` con esperimento, campagna, variante, split e vincitore | test: eventi presenti dopo avvio, modifica e conclusione |
+
+Test: **174** totali (15 nuovi in `tests/experiment.test.ts`). Restano fuori: esperimenti
+multivariante (>2), segmentazione dell'assegnazione (canale, provincia), calcolo della
+dimensione campione a priori e blocco automatico al raggiungimento della significatività.
+
+---
+
 ## 5-bis. Idoneità alla produzione
 
 La revisione tecnica completa è in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).

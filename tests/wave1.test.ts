@@ -86,6 +86,7 @@ describe('MF-06 — premio di benvenuto 10%', () => {
       used_on_booking_id: null,
       value_pct: 10,
       campaign_id: null,
+      experiment_variant: null,
     };
     s.vouchers.push(welcome);
     const exp = s.experiences.find((e) => e.id === 'exp_1')!;

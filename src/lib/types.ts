@@ -108,6 +108,43 @@ export type AttributionMethod = 'link' | 'manual' | 'claim' | 'staff';
  */
 export type CampaignKind = 'show' | 'festival' | 'ancillary_event' | 'winery' | 'hotel_partner';
 
+/**
+ * MF-12: sperimentazione A/B sulle campagne. L'assegnazione è stabile: lo stesso
+ * visitatore (device o account) finisce sempre nella stessa variante finché
+ * l'esperimento resta in corso.
+ */
+export type ExperimentVariant = 'A' | 'B';
+
+export type CampaignExperimentStatus = 'running' | 'paused' | 'ended';
+
+/** Metrica dichiarata prima di avviare l'esperimento: guida il verdetto. */
+export type CampaignExperimentMetric = 'conversion_rate' | 'revenue' | 'reward_redemption';
+
+export interface CampaignExperimentVariant {
+  key: ExperimentVariant;
+  /** Nome leggibile della variante (es. "Controllo", "Invito diretto"). */
+  label: string;
+  /** Copy mostrata all'invitato sulla landing della campagna. */
+  headline: string;
+  /** Sconto del premio di benvenuto erogato a chi arriva in questa variante. */
+  welcome_pct: number;
+}
+
+export interface CampaignExperiment {
+  id: string;
+  status: CampaignExperimentStatus;
+  /** Percentuale di traffico assegnata alla variante B (5..95). */
+  split_b_pct: number;
+  primary_metric: CampaignExperimentMetric;
+  /** Campione per variante necessario prima di dichiarare un vincitore. */
+  sample_goal: number;
+  variants: { A: CampaignExperimentVariant; B: CampaignExperimentVariant };
+  started_at: string;
+  updated_at: string;
+  ended_at: string | null;
+  winner: ExperimentVariant | null;
+}
+
 export interface Campaign {
   id: string;
   /** Codice dedicato (stesso alfabeto dei codici invito, normalizzato). */
@@ -125,6 +162,8 @@ export interface Campaign {
   reward_cap: number;
   status: 'active' | 'paused';
   created_at: string;
+  /** MF-12: esperimento A/B attivo o concluso sulla campagna (null se assente). */
+  experiment: CampaignExperiment | null;
 }
 
 export interface ReferralEdge {
@@ -150,6 +189,8 @@ export interface ReferralEdge {
   attributed_venue_id: string | null;
   /** MF-07: campagna di acquisizione che ha portato l'invito. */
   campaign_id: string | null;
+  /** MF-12: variante A/B dell'esperimento di campagna assegnata all'invitato. */
+  experiment_variant: ExperimentVariant | null;
 }
 
 /** MF-admin: appartenenza di un account a una struttura (owner, manager, staff). */
@@ -247,6 +288,8 @@ export interface RewardVoucher {
   value_pct: number;
   /** MF-07: campagna che ha finanziato il premio (null = circuito organico). */
   campaign_id: string | null;
+  /** MF-12: variante A/B che ha determinato il valore del premio. */
+  experiment_variant: ExperimentVariant | null;
 }
 
 export interface UgcVariation {
@@ -360,6 +403,10 @@ export interface MarketingEvent {
     | 'campaign_updated'
     | 'campaign_cap_reached'
     | 'campaign_budget_exhausted'
+    | 'experiment_started'
+    | 'experiment_exposed'
+    | 'experiment_updated'
+    | 'experiment_concluded'
     | 'email_queued'
     | 'email_sent'
     | 'email_suppressed';

@@ -146,6 +146,26 @@ Oltre ai premi tangibili (sconti e pernottamenti), il sistema rilascia asset dig
 - **Operatività di sala**: lo staff può creare QR da tavolo, attribuire in presenza e
   riscattare premi, ma non vede PIN, analitiche o campagne, che restano a owner e manager.
 
+### 4.2-sexies. Sperimentazione A/B delle campagne
+
+- **Unità di test**: la campagna. L'esperimento non è un documento a parte: cambia ciò che
+  l'invitato vede (copy della landing) e ciò che riceve (valore del premio di benvenuto).
+- **Assegnazione stabile**: hash deterministico di `esperimento + device`, bucket 0-99, split
+  configurabile 5-95% sulla variante B. La stessa persona resta nella stessa variante; non
+  esiste un "cambio variante" per migliorare i numeri.
+- **Esposizione tracciata**: una sola riga per visitatore, con chiave hashata. Nessuna email,
+  nessun device in chiaro negli eventi di marketing.
+- **Metrica primaria dichiarata prima**: tasso di validazione degli inviti, fatturato per
+  invito o riscatto dei premi. Il verdetto si legge su quella, non su quella più comoda.
+- **Verdetto con statistica**: test z a due proporzioni, confidenza in percentuale, campione
+  minimo per variante, lift relativo di B su A. Sotto il 95% di confidenza non si dichiara un
+  vincitore: si continua a raccogliere traffico.
+- **Governo dell'esperimento**: pausa, ripresa, modifica dello split, conclusione con vincitore
+  automatico (solo con campione pronto) o forzato da chi gestisce la campagna; un esperimento
+  concluso resta a registro e non si riapre.
+- **Ciclo di vita dei premi**: il premio emesso porta la variante e il valore applicato, così
+  costo per variante e redemption restano riconciliabili con il budget della campagna.
+
 ### 4.3 Integrità, Anti-Frode e Tracciamento Grafo
 - Ogni invito genera un `referral_token` firmato crittograficamente.
 - La validazione dell'invito avviene esclusivamente quando l'invitato completa la registrazione verificata (OTP/Email) ed esprime un voto valido o pubblica un contenuto UGC.

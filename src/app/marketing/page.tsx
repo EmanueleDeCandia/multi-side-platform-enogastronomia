@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/client';
+import CampaignExperimentPanel, { type ExperimentSummary } from '@/components/CampaignExperimentPanel';
 
 interface ChannelRow {
   channel: string;
@@ -33,6 +34,7 @@ interface CampaignRow {
   budgetUsed: number;
   budgetLeft: number;
   ends_at: string;
+  experiment?: ExperimentSummary | null;
 }
 
 interface Metrics {
@@ -116,11 +118,13 @@ export default function MarketingPage() {
   const [channel, setChannel] = useState<string>('all');
   const [campaignId, setCampaignId] = useState<string>('all');
 
-  useEffect(() => {
+  const loadMetrics = useCallback(() => {
     api<{ metrics: Metrics }>('/api/referral/metrics')
       .then((d) => setData(d.metrics))
       .catch((e: Error) => setError(e.message));
   }, []);
+
+  useEffect(loadMetrics, [loadMetrics]);
 
   const maxSeries = useMemo(() => {
     if (!data) return 1;
@@ -274,6 +278,7 @@ export default function MarketingPage() {
                   <th>€ attribuiti</th>
                   <th>Premi / cap</th>
                   <th>Budget</th>
+                  <th>A/B</th>
                   <th>Stato</th>
                 </tr>
               </thead>
@@ -298,6 +303,24 @@ export default function MarketingPage() {
                           <div style={{ height: '100%', width: `${pct}%`, background: pct >= 90 ? 'var(--red)' : 'var(--cyan)' }} />
                         </div>
                       </td>
+                      <td>
+                        {c.experiment ? (
+                          <div className="t-meta">
+                            <b>
+                              {c.experiment.status === 'ended'
+                                ? `Concluso · ${c.experiment.winner ?? '—'}`
+                                : c.experiment.status === 'paused'
+                                  ? 'In pausa'
+                                  : 'In corso'}
+                            </b>
+                            <br />
+                            conf. {c.experiment.confidence}%
+                            {c.experiment.lift_pct !== null ? ` · lift ${c.experiment.lift_pct}%` : ''}
+                          </div>
+                        ) : (
+                          <span className="t-meta">—</span>
+                        )}
+                      </td>
                       <td>{CAMPAIGN_STATE[c.state] ?? c.state}</td>
                     </tr>
                   );
@@ -312,6 +335,20 @@ export default function MarketingPage() {
               {data.campaignTotals.bookings} prenotazioni · € {data.campaignTotals.revenue} attribuiti ·{' '}
               budget usato € {data.campaignTotals.budgetUsed} su € {data.campaignTotals.budgetEur}.
             </div>
+            {campaign ? (
+              <div style={{ marginTop: 16, borderTop: '2px solid var(--ink)', paddingTop: 16 }}>
+                <h4 style={{ marginBottom: 8 }}>Esperimento A/B · {campaign.name}</h4>
+                <CampaignExperimentPanel
+                  campaignId={campaign.id}
+                  campaignName={campaign.name}
+                  onChanged={loadMetrics}
+                />
+              </div>
+            ) : (
+              <div className="t-meta" style={{ marginTop: 8 }}>
+                Seleziona una campagna qui sopra per gestire il suo esperimento A/B.
+              </div>
+            )}
           </div>
         </div>
 

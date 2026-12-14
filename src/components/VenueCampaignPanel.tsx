@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/client';
+import CampaignExperimentPanel, { type ExperimentSummary } from './CampaignExperimentPanel';
 
 interface CampaignRow {
   id: string;
@@ -20,6 +21,7 @@ interface CampaignRow {
   budgetUsed: number;
   budgetLeft: number;
   ends_at: string;
+  experiment?: ExperimentSummary | null;
 }
 
 const KINDS: Array<{ value: string; label: string }> = [
@@ -47,6 +49,7 @@ export default function VenueCampaignPanel({ venueId }: { venueId: string }) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const load = useCallback(() => {
     if (!venueId) return;
@@ -146,19 +149,41 @@ export default function VenueCampaignPanel({ venueId }: { venueId: string }) {
             </thead>
             <tbody>
               {rows.map((c) => (
-                <tr key={c.id}>
-                  <td><b>{c.name}</b><div className="t-meta">{c.kind_label}</div></td>
+                <Fragment key={c.id}>
+                <tr>
+                  <td>
+                    <b>{c.name}</b>
+                    <div className="t-meta">{c.kind_label}</div>
+                    {c.experiment ? (
+                      <div className="t-meta" style={{ color: 'var(--ink)' }}>
+                        A/B {c.experiment.status === 'ended' ? `concluso · ${c.experiment.winner ?? '—'}` : c.experiment.status === 'paused' ? 'in pausa' : 'in corso'} · confidenza {c.experiment.confidence}%
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="mono">{c.code}</td>
                   <td>{c.invites}</td>
                   <td>{c.rewardIssued} / {c.rewardCap}</td>
                   <td>€ {c.budgetUsed} / {c.budgetEur}</td>
                   <td>{STATE_LABEL[c.state] ?? c.state}</td>
                   <td>
-                    <button className="btn small" onClick={() => toggle(c)}>
-                      {c.state === 'paused' ? 'Riprendi' : 'Pausa'}
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button className="btn small" onClick={() => toggle(c)}>
+                        {c.state === 'paused' ? 'Riprendi' : 'Pausa'}
+                      </button>
+                      <button className="btn small" onClick={() => setOpenId(openId === c.id ? null : c.id)}>
+                        {openId === c.id ? 'Chiudi A/B' : 'A/B'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
+                {openId === c.id ? (
+                  <tr>
+                    <td colSpan={7} style={{ background: '#fff' }}>
+                      <CampaignExperimentPanel campaignId={c.id} campaignName={c.name} onChanged={load} />
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
               ))}
             </tbody>
           </table>

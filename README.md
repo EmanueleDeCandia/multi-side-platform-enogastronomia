@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 159 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, wave2, wave3, authz, client)
+npm test           # 174 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, wave2, wave3, authz, esperimenti A/B, client)
 npm run typecheck
 npm run build
 ```

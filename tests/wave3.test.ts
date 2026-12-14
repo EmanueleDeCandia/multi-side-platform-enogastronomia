@@ -121,7 +121,10 @@ describe('MF-09 — eventi che generano comunicazioni', () => {
     castVote(s, reg.user!, 'r_calcioni', reg.user!.device_id);
     const welcome = s.notifications.find((n) => n.user_id === reg.user!.id && n.kind === 'welcome_reward');
     assert.ok(welcome);
-    assert.match(welcome!.subject, /-10%/);
+    // MF-12: il festival ha un esperimento A/B, quindi il valore dipende dalla variante.
+    const voucher = s.vouchers.find((v) => v.user_id === reg.user!.id && v.reward_type === 'welcome_10_percent')!;
+    assert.ok(voucher.value_pct >= 10 && voucher.value_pct <= 15);
+    assert.match(welcome!.subject, new RegExp(`-${voucher.value_pct}%`));
     assert.match(welcome!.body, /scade il/);
   });
 
