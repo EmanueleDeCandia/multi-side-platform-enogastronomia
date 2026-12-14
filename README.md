@@ -8,6 +8,13 @@ QR generati con `qrcode`, persistenza su file JSON (`data/db.json`) con seed
 applicato al primo avvio. In produzione il layer di persistenza è sostituibile
 con PostgreSQL + Redis (specifica §10.1).
 
+**Stato al 13 dicembre 2026** · branch `arena/9957fc9e-multi-side-platform-enogastron` · commit
+`b413c03` · schema dati **10** · **174 test** verdi · typecheck e build di produzione puliti ·
+copertura SKILL 42/51 requisiti (91% ponderato). La piattaforma è una **demo end-to-end
+completa**, non ancora idonea al go-live: rischi, prove e piano di rimedio sono in
+[`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md), requisito per requisito in
+[`STATO_IMPLEMENTAZIONE.md`](STATO_IMPLEMENTAZIONE.md).
+
 ## Avvio
 
 ```bash
@@ -26,7 +33,8 @@ npm run build
 | Votanti / Community Chef | `/`, `/ricetta/[id]`, `/iscriviti`, `/profilo` | Voto, variante Re-Cook, tracker referral, badge, voucher QR, status Community Chef |
 | Opinion leader / stampa / chef pro | `/stampa` | Accreditamento, scheda tecnica ponderata, press kit dinamico, prenotazione tavola stampa, accettazione invito VIP |
 | Organizzatori / territorio | `/`, `/itinerario`, `/lab` | Esperienze turistiche (5 categorie), itinerario dinamico dalle ricette votate, feature flag A/B, metriche virali e di redemption |
-| Referral marketing | `/referral`, `/invito/[code]`, `/verifica/[hash]` | Hub referral con link + QR, albero invitati L1/L2, uplink, audit trail, Hall of Fame e certificati verificabili |
+| Referral marketing | `/referral`, `/invito/[code]`, `/verifica/[hash]`, `/kit` | Hub referral con link + QR, albero invitati L1/L2, uplink, audit trail, Hall of Fame e certificati verificabili; landing invito personale o campagna, kit ambassador stampabile |
+| Marketing e campagne | `/marketing`, `/dashboard` | Dashboard marketing riservata all'organizzazione (funnel, canali, campagne, budget, email), campagne con codice dedicato e pannello A/B per campagna |
 | Scansione on-premise | `/t/[token]`, `/v/[token]` | I QR contengono un URL: voto dal tavolo e riscatto voucher atomico dal lato struttura |
 | QR di presenza | `/accredito/[token]`, `/dashboard`, `/profilo` | Ogni prenotazione emette un QR: conferma la presenza, consente il pagamento alla presenza e il check-in in dashboard |
 
@@ -45,7 +53,9 @@ npm run build
 - **Valutazione tecnica ponderata**: territoriale 0.25, materie prime 0.25,
   tecnica 0.20, equilibrio 0.15, innovazione 0.15.
 - **Anti-frode**: voto unico per ricetta, auto-referral bloccato, massimo 3
-  account per dispositivo, token con firma e scadenza.
+  account per dispositivo, token firmati HMAC, rate limit sulle rotte sensibili.
+  Nota: i token non hanno scadenza propria — la validità temporale è del premio
+  (`expires_at` del voucher); revoca e scadenza del token sono nel piano di rimedio.
 
 ## API principali
 
@@ -75,6 +85,15 @@ GET  /api/venues/[id]/accreditations
 GET  /api/press/kit/[recipeId]?format=md
 GET  /api/challenges                POST /api/challenges
 POST /api/challenges/[id]/close
+GET  /api/auth/me                   GET  /api/admin/overview        GET  /api/venues?mine=1
+GET  /api/campaigns                 POST /api/campaigns             PATCH /api/campaigns/[id]
+GET  /api/campaigns/[id]/experiment POST /api/campaigns/[id]/experiment
+PATCH /api/campaigns/[id]/experiment
+POST /api/campaigns/[id]/experiment/assign   (pubblico, assegnazione variante A/B)
+GET  /api/notifications             PATCH /api/notifications/settings
+POST /api/notifications/dispatch    POST /api/notifications/read
+GET  /api/venues/[id]/pin           POST /api/venues/[id]/attribution
+POST /api/referral/onsite           GET  /api/auth/demo-users       (demo, DEMO_MODE=0 ⇒ 404)
 ```
 
 ### Prenotazione, QR di presenza e pagamento
@@ -169,6 +188,29 @@ come `suppressed`.
 - `/profilo#comunicazioni` — sezione "Comunicazioni e notifiche": contatori, filtri, dettaglio con data di invio, invio manuale della coda e preferenze.
 - `/marketing` — contatori email per la redazione (in coda, inviate, bloccate).
 
+### A/B testing nelle campagne (Wave 4 / MF-12)
+
+Una campagna può diventare un **esperimento a due varianti**: cambiano la copy della
+landing e il valore del premio di benvenuto, mentre l'assegnazione resta **stabile per
+device** (hash `esperimento:device` su bucket 0-99, split configurabile 5-95%). Lo stesso
+invitato non cambia variante: nessuna esposizione duplicata, nessun dato personale negli
+eventi (la chiave è hashata).
+
+- `POST /api/campaigns/[id]/experiment/assign` — pubblico: variante, copy e premio.
+  Una sola esposizione per visitatore, rate limit 60/min.
+- `GET|POST|PATCH /api/campaigns/[id]/experiment` — quadro con metriche per variante,
+  avvio (split, campione minimo, metrica primaria, testi, premi), pausa/ripresa,
+  aggiornamento dello split, conclusione con vincitore automatico o forzato.
+- Metriche per variante: esposizioni, inviti, validati, prenotazioni, fatturato, premi
+  emessi e usati, tasso della metrica primaria, **lift** di B su A e **confidenza** con
+  test z a due proporzioni (sotto il 95% non si dichiara un vincitore).
+- Il premio emesso porta con sé variante e valore applicato: lo sconto in prenotazione
+  usa il valore della variante (es. 10% in A, 15% in B), così costo e redemption restano
+  riconciliabili con budget e cap della campagna.
+- UI: pulsante **A/B** per campagna in `/dashboard`, pannello e colonna A/B in `/marketing`;
+  la landing `/invito/[codice]` riconosce anche i codici campagna e mostra la variante.
+- Esperimento demo nel seed: campagna `FESTA1` (split 50%, premio 10% vs 15%, 14 esposizioni).
+
 ### Sfide di Variazione
 
 La struttura lancia un brief su una propria ricetta (`POST /api/challenges`); gli
@@ -179,9 +221,15 @@ fuori-menu della ricetta con badge "Migliore Variante" per l'autore.
 ## Dati seed
 
 12 ricette identitarie su tutte e 5 le province (PU, AN, MC, FM, AP), 6
-strutture, utenti demo per ogni ruolo e tier, grafo referral con edge validati,
-badge, voucher, varianti UGC, valutazioni tecniche, 5 esperienze turistiche e 24
-ingredienti storici per la timeline 1987–2025.
+strutture con appartenenze `owner`/`manager`/`staff`, 45 utenti demo per ogni ruolo e tier,
+grafo referral con edge validati e in attesa, badge e certificati firmati, 7 voucher,
+varianti UGC, valutazioni tecniche, 5 esperienze turistiche, 5 campagne con codice dedicato
+(una con esperimento A/B in corso), comunicazioni email di esempio e 24 ingredienti storici
+per la timeline 1987–2025.
+
+Lo stato vive in `data/db.json`: al cambio di `SCHEMA_VERSION` (oggi **10**) il file viene
+sostituito dal seed dopo un backup `data/db.json.bak-<timestamp>`; `rm -f data/db.json*`
+riporta la demo allo stato iniziale.
 
 Il selettore "Utente demo" nell'header cambia identità (`X-User-Id`), così ogni
 lato dell'ecosistema è esplorabile senza login reale. L'identità è salvata su
@@ -202,3 +250,16 @@ Riferimenti visivi (vedi `src/app/globals.css`):
 
 Vincolo rispettato: **nessuna emoji e nessuna iconografia "masseria"** — solo
 geometria tipografica, colore pieno e bordi netti.
+
+## Stato attuale e limiti noti
+
+| Area | Pronto | Manca per la produzione |
+| --- | --- | --- |
+| Referral e premi | codici robusti, claim, presenza, voucher monouso, campagne con budget, kit, A/B | verifica email/OTP, revoca token |
+| Dati e autorizzazioni | `VenueMembership`, aree riservate, payload minimi, email mascherata, rate limit | autenticazione reale (oggi header `X-User-Id`), PostgreSQL transazionale |
+| Comunicazioni | outbox idempotente, opt-out per categoria, centro notifiche, contatori | provider email reale, retry, webhook di consegna, unsubscribe one-click |
+| Pagamenti | prenotazione, QR di presenza, pagamento alla presenza, accrediti | PSP con webhook, idempotenza, rimborsi, `paid` derivato dal PSP |
+| Operazioni | health check, metriche di funnel, eventi di audit | log strutturati, alert, CI/E2E, segreto `PLATFORM_SECRET` obbligatorio |
+
+Verdetto sintetico: **demo solida, go-live no** (gate 1/12). Dettaglio, prove e sprint di
+rimedio in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).

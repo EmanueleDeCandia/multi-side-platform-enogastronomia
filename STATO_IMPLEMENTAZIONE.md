@@ -1,16 +1,27 @@
 # Stato di implementazione — Marche in Tavola
 
 Verifica puntuale della SKILL `system_instruction_e_agent_skill_piattaforma_concorsi_enogastronomici_marche.md`
-eseguita sul codice attuale (commit di questa sessione), con correzione dei
-gap trovati su **referral marketing** e **tracciabilità invitanti/invitati**.
+eseguita sul codice attuale e aggiornata a ogni ondata di lavoro.
+
+**Stato al 13 dicembre 2026** · commit `b413c03` · branch `arena/9957fc9e-multi-side-platform-enogastron`
+· schema dati **10** · **174 test** verdi · typecheck e build di produzione puliti.
 
 Legenda: **I** = implementato e verificato · **P** = parziale (funziona, manca una parte della specifica) · **M** = mancante.
 
-**Sintesi**: 51 requisiti verificati → 40 implementati (78%), 11 parziali (22%), **0 mancanti**.
-Avanzamento ponderato (parziali al 50%): **89%**. Questa percentuale misura la **copertura
+**Sintesi**: 51 requisiti verificati → **42 implementati (82%)**, **9 parziali (18%)**, **0 mancanti**.
+Avanzamento ponderato (parziali al 50%): **91%**. Questa percentuale misura la **copertura
 della SKILL**, non l'idoneità alla produzione: la revisione tecnica è in
 [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md) (verdetto: **non idonea al go-live**,
-6 rischi bloccanti su identità, dati, pagamenti e conformità).
+rischi bloccanti su identità, segreto, pagamenti, persistenza e conformità).
+
+| Ondata | Contenuto | Stato |
+| --- | --- | --- |
+| W0 | codici robusti, claim 14 giorni, prenotazioni attribuite, premio unico, anti-frode di base | ✅ `7ffed93` |
+| W1 | presenza con PIN, premio invitato, kit ambassador, dashboard marketing | ✅ `d026a60` |
+| W2 / MF-07 | campagne con codice dedicato, budget e cap premi | ✅ `3f0c777` |
+| W3 / MF-09 | lifecycle ed email transazionali, centro notifiche | ✅ `1e18232` |
+| MF-10 | modello admin/utenti, appartenenze, aree riservate | ✅ `1e77269` |
+| MF-12 | A/B testing delle campagne con assegnazione stabile e verdetto statistico | ✅ `b413c03` |
 
 ---
 
@@ -45,7 +56,7 @@ codice **case-sensitive** e silenzioso, nessun recupero post-iscrizione, prenota
 attribuite**, doppio sconto 20% (voucher + sconto automatico), riscatto voucher **anonimo**,
 premi senza scadenza. Dettaglio, prove e piano: [`PIANO_MARKETING_FEATURE.md`](PIANO_MARKETING_FEATURE.md).
 Le voci #23 e #24 restano **I** (il meccanismo esiste e funziona nel caso felice); le
-correzioni sono pianificate come MF-01…MF-11.
+correzioni sono state implementate come MF-01…MF-12 (vedi §4-ter…§4-octies).
 
 ### Come provarlo (live preview)
 
@@ -94,7 +105,7 @@ correzioni sono pianificate come MF-01…MF-11.
 | 22 | Certificati digitali verificabili e condivisibili | **I** | Token HMAC + `/verifica/[hash]` |
 | 23 | `referral_token` firmato per ogni invito | **I** | `signToken`, test su tutti gli edge |
 | 24 | Validazione solo dopo registrazione + voto/UGC | **I** | `markReferralValidated` con sorgente; unica eccezione documentata: accettazione di invito VIP nominativo (partecipazione attiva) |
-| 25 | Anti-sybil: rate limiting, unicità IP, blocco auto-referral | **P** | Auto-referral e device limit; da questa iterazione rate limiting su registrazione/claim/lookup/riscatto; mancano verifica IP/OTP reale e fingerprint server-side |
+| 25 | Anti-sybil: rate limiting, unicità IP, blocco auto-referral | **P** | Auto-referral e max 3 account per device; rate limit in memoria su 10 rotte sensibili (registrazione 10/min per IP: prova live 10×201 poi 429), audit dei claim; mancano verifica email/OTP e fingerprint server-side robusto |
 | 26 | Audit trail completo sull'albero | **I** | `validated_at`, `validation_source`, token, uplink, tabella di audit |
 
 ### §5 UGC / Community Chef
@@ -122,13 +133,13 @@ correzioni sono pianificate come MF-01…MF-11.
 | # | Requisito | Stato | Evidenza |
 | --- | --- | --- | --- |
 | 40 | 5 categorie di esperienze | **I** | `exp_1…exp_5` in seed, sezione home |
-| 41 | Riscatto voucher sulle esperienze | **P** | Voucher emessi e riscattabili in struttura; manca l'applicazione al checkout esperienza |
+| 41 | Riscatto voucher sulle esperienze | **I** | MF-05: il voucher si consuma al checkout della prenotazione (`resolveBookingBenefit` → `bookExperience`, `used_on_booking_id`), con un solo beneficio per prenotazione e 20% prioritario sul 10% |
 | 42 | Itinerari generati dalle ricette votate | **I** | `buildItinerary` + `/api/itinerary` + pagina `/itinerario`: una tappa per provincia votata, esperienze collegate, totale prezzo, fallback dalla classifica |
 
 ### §8 Laboratorio Lean Startup
 | # | Requisito | Stato | Evidenza |
 | --- | --- | --- | --- |
-| 43 | Feature flag e A/B testing | **P** | Flag con variante A/B e pannello; mancano assegnazione per utente e metriche per variante |
+| 43 | Feature flag e A/B testing | **I** | MF-12: esperimento A/B per campagna con assegnazione stabile per device (hash + split 5-95%), copy e premio diversi per variante, metriche per variante, confidenza e vincitore (§4-octies). Restano i soli flag di laboratorio, invariati |
 | 44 | Menu Lab come test di mercato | **I** | Creazione ricette sperimentali + analytics |
 | 45 | Micro-survey post-voto | **I** | 1 clic dopo il voto |
 | 46 | Micro-survey post-prenotazione | **I** | Provenienza + propensione di spesa (aggiunta in questa iterazione) |
@@ -140,7 +151,7 @@ correzioni sono pianificate come MF-01…MF-11.
 | 48 | 12 ricette identitarie su 5 province + seed completo | **I** | `src/lib/seed.ts` |
 | 49 | Stack con PostgreSQL + Redis (CTE ricorsive, cache, rate limit) | **P** | Next.js/TS/zod/QR sì; persistenza JSON (Postgres/Redis non disponibili nell'harness) |
 | 50 | Architettura funzionale delle 5 schermate | **I** | Scheda ricetta, tracker post-voto, composer UGC, dashboard strutture, profilo |
-| 51 | Test suite sui 4 requisiti §12.5 | **I** | 77 test (referral 2 livelli + VIP, punteggio composto, UGC+adozione, riscatto atomico, sfide, composer, itinerari, press kit, QR di presenza) |
+| 51 | Test suite sui 4 requisiti §12.5 | **I** | 174 test su 12 file (referral 2 livelli + VIP, punteggio composto, UGC+adozione, riscatto atomico, sfide, composer, itinerari, press kit, QR di presenza, campagne, email, autorizzazioni, esperimenti A/B) |
 
 ---
 
@@ -211,7 +222,7 @@ dall'organizzatore all'ingresso).
 
 ## 4. Test automatici
 
-`npm test` → **102/102 verdi**, `npm run build` e `npm run typecheck` puliti.
+`npm test` → **174/174 verdi** su 12 file, `npm run build` e `npm run typecheck` puliti (13/12/2026).
 
 | Area | Test |
 | --- | --- |
@@ -226,6 +237,11 @@ dall'organizzatore all'ingresso).
 | Itinerario | tappe per provincia senza duplicati, esperienze collegate, somma prezzi, fallback classifica |
 | Press kit | contenuti del dossier, varianti adottate con autore, ricetta inesistente |
 | Marketing Wave 0 | normalizzazione codici e lookup, claim (finestra, unicità, conferma, device), attribuzione prenotazioni, premi monouso con scadenza, rate limit, eventi di funnel |
+| Marketing Wave 1 | presenza con PIN e attribuzione staff, premio di benvenuto monouso, priorità del 20%, kit ambassador, metriche per canale |
+| Marketing Wave 2 | campagne a 5 tipologie, codice dedicato che vince sul personale, budget/cap, blocco del premio a budget esaurito |
+| Marketing Wave 3 | outbox email con idempotenza e opt-out per categoria, promemoria scadenze, centro notifiche, budget campagna all'80% |
+| Autorizzazioni | `authz`: owner/manager/staff, admin trasversale, `accountContext`, payload `publicUser`, email mascherata, 403 sulle aree riservate |
+| Esperimenti A/B | assegnazione stabile e distribuzione dello split, confidenza e lift, validazioni dell'avvio, pausa/conclusione, premio per variante fino allo sconto in prenotazione |
 | QR di presenza | tipologia per ruolo/tier, QR per votanti e non votanti, sconto 20% dal primo premio, pagamenti online/alla presenza, token manomesso, conferma e pagamento di terzi, idempotenza, check-in con incasso, roster |
 | Anti-frode | voto unico, auto-referral, max 3 account per dispositivo |
 | Client | storage bloccato nell'iframe, retry su 401, propagazione errori |
@@ -240,7 +256,8 @@ dall'organizzatore all'ingresso).
 | Media | **Profilo pubblico Community Chef** e menzione autore in scheda struttura | ~0,5 iterazione | Pagina `/chef/[id]` + citazione nominativa nel fuori-menu |
 | Bassa | Enforcement privilegi L4 (accrediti evento, priorità degustazioni) | ~0,5 iterazione | Flag su prenotazioni/booking |
 | Bassa | Rate limiting e verifica IP/OTP reale | dipende dall'infra | Middleware + Redis in produzione |
-| Bassa | A/B con assegnazione e metriche per variante | ~1 iterazione | Bucket utente persistito + aggregazione eventi |
+| Media | Provider email reale con retry, webhook di consegna e unsubscribe | dipende dall'infra | Oggi outbox demo con dispatch manuale |
+| Media | Esperimenti oltre le due varianti e segmentazione per canale/provincia | ~1 iterazione | Bucket su chiave composta + analisi per segmento |
 
 ---
 
@@ -381,7 +398,11 @@ dimensione campione a priori e blocco automatico al raggiungimento della signifi
 ## 5-bis. Idoneità alla produzione
 
 La revisione tecnica completa è in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).
-Sintesi: copertura funzionale alta, **production readiness ≈ 3,5/10**.
+Sintesi: copertura funzionale alta (42/51 requisiti, 91% ponderato), **production readiness ≈ 4/10**
+(dalla revisione precedente: payload PII ridotti, elenco utenti chiuso, rate limit attivo,
+modello di autorizzazione per strutture, outbox email, campagne con budget) e **gate di go-live
+1/12**. Restano bloccanti identità reale, segreto HMAC, pagamenti con PSP, persistenza
+transazionale e migrazioni.
 
 | Priorità | Rischi bloccanti (P0) | Prova |
 | --- | --- | --- |
@@ -403,16 +424,27 @@ scadenza token, regolamento del concorso, osservabilità, dipendenze, rate limit
 
 ```
 src/lib/domain.ts      token HMAC, statistica referral, tier, albero, uplink, KPI, certificati, punteggi
-src/lib/service.ts     validazione tracciata, voucher/struttura, grafo, leaderboard, verifica certificati, catalizzatore
-src/lib/seed.ts        SCHEMA_VERSION, 12 ricette, grafo con pending/validated, certificati firmati
+src/lib/service.ts     attribuzione, voucher/campagne, grafo, leaderboard, notifiche, esperimenti A/B, dashboard
+src/lib/authz.ts       ruoli, appartenenze, permessi di struttura e aree riservate
+src/lib/experiment.ts  assegnazione stabile (hash + split), confidenza a due proporzioni, lift
+src/lib/ratelimit.ts   finestre in memoria per registrazione, claim, lookup, riscatto, campagne, esperimenti
+src/lib/seed.ts        SCHEMA_VERSION 10, 12 ricette, grafo, campagne, esperimento A/B demo, notifiche
 src/app/referral       hub referral (link, QR, albero, audit, Hall of Fame, certificati)
+src/app/kit            kit ambassador (codice, QR, messaggi pronti, card stampabile)
+src/app/marketing      dashboard marketing: funnel, canali, campagne, email, esperimenti A/B
+src/app/dashboard      dashboard struttura: ricette, sfide, QR, attribuzione, campagne, A/B
+src/app/profilo        dati personali, accesso e permessi, centro notifiche
+src/app/api/campaigns  campagne (creazione, pausa) + esperimento A/B (quadro, avvio, assign pubblico)
+src/app/api/notifications outbox email, preferenze, dispatch, letture
+src/app/api/admin      overview di piattaforma (solo admin); /api/auth/me per identità e permessi
 src/app/api/challenges sfide di Variazione (lancio, lista con statistiche, premiazione)
-src/app/invito/[code]  landing invito con OpenGraph
+src/app/invito/[code]  landing invito e landing campagna con variante A/B
 src/app/verifica/[hash] verifica pubblica certificato
 src/app/t/[token]      scansione QR tavolo → voto
 src/app/v/[token]      scansione QR voucher → riscatto atomico
 src/app/accredito/[token] QR di presenza → conferma + pagamento
-tests/                 77 test (domain, referral, challenges, features, accreditations, client)
+tests/                 174 test su 12 file (domain, referral, challenges, features, accreditations,
+                       marketing, wave1, wave2, wave3, authz, esperimenti, client)
 ```
 
 Persistenza: `data/db.json` con `schema_version` (reset automatico al cambio schema);
