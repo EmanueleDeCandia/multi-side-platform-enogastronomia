@@ -4,7 +4,11 @@ Documento di prodotto/marketing che precede il piano di implementazione.
 Perimetro: meccaniche di attribuzione del referral, assegnazione e congruenza dei premi,
 conversioni in presenza. Riferimenti: `STATO_IMPLEMENTAZIONE.md` (§4 referral),
 `REVISIONE_PRODUZIONE.md` (rischi tecnici), SKILL (§4.1–§4.3).
-Verifica sul codice del branch `arena/9957fc9e-multi-side-platform-enogastron` — 13 dicembre 2026.
+Verifica sul codice del branch `arena/9957fc9e-multi-side-platform-enogastron` — 13 dicembre 2026
+(commit `363c81b`, schema dati **10**, 174 test verdi).
+
+> **Da leggere insieme**: §13 racconta cosa è stato consegnato ondata per ondata, §14 descrive
+> lo schema dati completo dell'applicazione (entità, relazioni, vincoli, migrazione a PostgreSQL).
 
 ---
 
@@ -23,11 +27,15 @@ Verifica sul codice del branch `arena/9957fc9e-multi-side-platform-enogastron` �
 | **MF-10** Dashboard marketing | ✅ | `/marketing`: KPI (inviti, validati, prenotazioni attribuite, fatturato, conversione, K-factor), filtro per canale, funnel, serie 14 giorni, eventi di funnel senza dati personali; pannello staff PIN/attribuzione in `/dashboard` | Export CSV e confronto periodi (W2) |
 | **MF-07** Codici di campagna | ✅ | 5 tipologie con codice dedicato (spettacolo `TEATR0`, festival `FESTA1`, evento ancillare `EVENT0`, esperienza cantine `CANT1N`, hotel partner `A1BERG`); `Campaign` con referrer, struttura, finestra, **budget sconti** e **cap premi**; il codice campagna vince sul codice personale e vale per iscrizione, claim e attribuzione staff; premio di benvenuto addebitato alla campagna con blocco su cap/budget (eventi `campaign_cap_reached`, `campaign_budget_exhausted`); `GET/POST /api/campaigns`, `PATCH /api/campaigns/[id]`; tabella "Per campagna" con budget bar nella dashboard e pannello di creazione in `/dashboard` | Date di campagna su misura e cap per singolo premio (W3) |
 | **MF-09** Lifecycle/email | ✅ | Outbox persistente `Notification` (8 tipi: claim ricevuto/confermato, invito validato, premio di benvenuto, premio in scadenza/usato, prenotazione confermata, alert budget campagna), template italiani senza emoji, chiave di idempotenza per evento, promemoria automatico a 7 giorni dalla scadenza, preferenze opt-in per categoria, stato `queued/sent/suppressed`; `GET /api/notifications`, `PATCH /api/notifications/settings`, `POST /api/notifications/dispatch`, `POST /api/notifications/read`; centro notifiche nel profilo (`/profilo#comunicazioni`) e contatori email nella dashboard marketing | Provider email reale (SMTP/API), retry e webhook di consegna, doppio opt-in GDPR |
-| **MF-12** ✅ · **MF-13–14** 🗓 | — | A/B fatto; restano B2B e stagioni |
+| **MF-12** Sperimentazione A/B | ✅ | Esperimento per campagna (`CampaignExperiment`): due varianti con copy e premio di benvenuto distinti, assegnazione **stabile per device** (hash + split 5-95%), esposizione unica per visitatore senza dati personali, metriche per variante (esposizioni, inviti, validati, prenotazioni, fatturato, premi), lift e confidenza con test a due proporzioni, pausa/ripresa, conclusione con vincitore automatico o forzato; pannello A/B in `/dashboard` e `/marketing`, landing `/invito/[code]` con variante | Blocco automatico alla significatività, segmentazione per canale/provincia, archiviazione dei risultati |
+| **MF-13** Co-marketing B2B · **MF-14** Stagioni | 🗓 | Non avviate: richiedono volumi e partnership reali | Restano in roadmap W3 |
 
-**Scostamenti rispetto al piano**: (a) la conferma del claim è in-app (manca l'invio email, MF-09);
-(b) il beneficio 20% è **esclusivamente** il voucher consumato al checkout, quindi `bookingPrice`
-resta solo una stima per la UI; (c) il rate limit è in memoria (Redis in produzione).
+**Scostamenti rispetto al piano**: (a) la conferma del claim è in-app e dal MF-09 genera una
+notifica in outbox, ma l'invio reale richiede un provider email; (b) il beneficio 20% è
+**esclusivamente** il voucher consumato al checkout, quindi `bookingPrice` resta solo una stima per
+la UI; (c) il rate limit è in memoria (Redis in produzione); (d) l'A/B è per campagna e a due
+varianti, non sulle soglie 3/5/10 come ipotizzato nel 2025 (che restano implementate come tier
+fissi).
 
 ---
 
@@ -35,7 +43,7 @@ resta solo una stima per la UI; (c) il rate limit è in memoria (Redis in produz
 
 | Domanda | Risposta |
 | --- | --- |
-| L'attribuzione referral funziona? | **Sì nel caso felice**: codice → edge `pending` → validazione con voto/UGC → pesi L1/L2 → tier → premi. 77 test verdi e 34 edge nel seed (32 validati). |
+| L'attribuzione referral funziona? | **Sì nel caso felice**: codice → edge `pending` → validazione con voto/UGC → pesi L1/L2 → tier → premi. 174 test verdi e 36 edge nel seed (33 validati). |
 | È robusta? | **No**: 4 difetti di attribuzione ad alta priorità (codice case-sensitive silenzioso, codice errato silenzioso, nessun recupero post-registrazione, prenotazioni non attribuite). |
 | I premi sono congruenti? | **Parzialmente**: soglie corrette e idempotenti, ma esiste un **doppio sconto 20%** (voucher + sconto automatico), i voucher non scadono e il riscatto è **anonimo e bearer**. |
 | Le conversioni in presenza sono coperte? | **No**: chi si registra dal QR del tavolo non può dichiarare chi lo ha invitato; 0 prenotazioni attribuite nel seed. |
@@ -365,8 +373,214 @@ Il piano di implementazione dovrà accogliere, in quest'ordine:
 2. ~~**MF-01 / MF-02 / MF-11 base**~~ → **fatte** (MF-11 base).
 3. ~~**MF-04**~~ → **fatta**.
 4. ~~**MF-05**~~ → **fatta**.
-5. **MF-03 / MF-10**: presenza e dashboard → **prossima fase**.
-6. **MF-06…MF-09, MF-12…MF-14**: crescita e ottimizzazione.
+5. ~~**MF-03 / MF-10**~~ → **fatte** (presenza con PIN e dashboard marketing).
+6. ~~**MF-06, MF-07, MF-08, MF-09**~~ → **fatte**; ~~**MF-12**~~ → **fatta** (A/B).
+7. **MF-13 (co-marketing B2B)** e **MF-14 (stagioni)**: non avviate, richiedono partnership e volumi reali.
+8. **P0 residui**: autenticazione reale, `PLATFORM_SECRET`, PostgreSQL transazionale, PSP —
+   dettaglio e prove in `REVISIONE_PRODUZIONE.md`.
 
 Le feature di questo piano **non richiedono** modifiche alla SKILL: la implementano
 (§4.1–§4.3) con le regole di attribuzione e congruenza qui esplicitate.
+
+---
+
+## 13. Cosa è stato fatto finora (W0 → MF-12)
+
+Stato al **13 dicembre 2026**, commit `363c81b`. Il piano non è più un elenco di ipotesi:
+le feature "Now" e "Next" sono implementate e verificate; restano fuori B2B e stagioni.
+
+| Ondata | Obiettivo | Cosa è stato consegnato | Prove | Commit |
+| --- | --- | --- | --- | --- |
+| **W0** | Attribuzione e premi sotto controllo | Codici robusti (Crockford 8 caratteri, normalizzazione, lookup pubblico), claim entro 14 giorni con conferma del referrer, prenotazioni attribuite (`referral_edge_id`, `converted_at`), premio unico consumato al checkout con scadenza 90/180 giorni, rate limit di base, eventi di funnel | test `referral`/`marketing`; prove curl su claim, riscatto, attribuzione | `7ffed93` |
+| **W1** | Presenza, premio invitato, kit, dashboard | Attribuzione in presenza (QR tavolo, codice al personale, PIN giornaliero, finestra 180 giorni), premio di benvenuto 10% con TTL 60 giorni e priorità del 20%, kit ambassador `/kit`, dashboard `/marketing`, chiusura del P0 del selettore demo (`DEMO_MODE=0`) | test `wave1`; prove live su PIN, attribuzione, kit | `d026a60` |
+| **W2 / MF-07** | Campagne con codice dedicato | 5 tipologie, codice unico anche rispetto ai codici invito, finestra, budget sconti e cap premi, premio addebitato alla campagna con blocco a esaurimento, tabella campagne con barra di budget, pannello di creazione in dashboard | test `wave2`; prove curl su cap e budget | `3f0c777` |
+| **W3 / MF-09** | Lifecycle ed email | Outbox persistente con 8 comunicazioni italiane, idempotenza per evento, preferenze per categoria, promemoria a 7 giorni, centro notifiche nel profilo, contatori in dashboard | test `wave3`; prove live su coda, invio, opt-out | `1e18232` |
+| **MF-10** | Modello admin/utenti e aree riservate | `VenueMembership` (`owner`/`manager`/`staff`), `src/lib/authz.ts`, payload `publicUser`, email mascherata, rotte serrate, `/api/auth/me`, `/api/admin/overview`, `venues?mine=1`, pannelli di accesso | test `authz`; prove 401/403/200 per ruolo | `1e77269` |
+| **MF-12** | Sperimentazione A/B | Esperimento per campagna con assegnazione stabile, copy e premio per variante, metriche per variante, lift e confidenza, pausa/conclusione con vincitore, pannello in dashboard e marketing, landing campagna con variante | test `experiment` (15); prove live su assegnazione, premio 20% e sconto | `b413c03` |
+| **Trasversale** | Qualità e documentazione | Schema versionato (10) con backup prima del reset, 174 test su 12 file, typecheck e build verdi, documenti allineati (`STATO_IMPLEMENTAZIONE`, `REVISIONE_PRODUZIONE`, README) | `npm test`, `npm run build` | `363c81b` |
+
+### 13.1 Numeri al 13/12/2026
+
+| Indicatore | Valore |
+| --- | --- |
+| Requisiti SKILL coperti | 42 implementati, 9 parziali, 0 mancanti su 51 (**91% ponderato**) |
+| Test automatici | **174** verdi su 12 file |
+| Rotte API | **56**, di cui **10** con rate limit |
+| Collezioni in `DbState` | **24** + `counters` + `schema_version` |
+| Documenti nel seed | **521** fra collezioni e contatori (45 utenti, 36 edge, 277 voti, 5 campagne, 7 voucher, 24 ingredienti storici) |
+| Production readiness | **≈4/10** (era 3,5), gate di go-live **1/12** |
+
+### 13.2 Cosa resta
+
+| Priorità | Cosa | Dove |
+| --- | --- | --- |
+| Alta | Autenticazione reale al posto dell'header `X-User-Id`, segreto HMAC obbligatorio, PostgreSQL transazionale, PSP con webhook | `REVISIONE_PRODUZIONE.md` §3 |
+| Alta | MF-11 avanzato: OTP email, fingerprint server-side, rate limit distribuito | §9 |
+| Media | Provider email reale (retry, webhook, unsubscribe), export CSV della dashboard, lettura del QR tavolo con la fotocamera | §6, §7 |
+| Media | Blocco automatico degli esperimenti alla significatività e archiviazione dei risultati | §14.4, MF-12 |
+| Bassa | MF-13 co-marketing B2B, MF-14 gamification a stagioni | §6, §7 |
+
+---
+
+## 14. Schema dati dell'applicazione
+
+Lo schema è definito in **`src/lib/types.ts`** (`DbState` e le entità), popolato da **`src/lib/seed.ts`**
+(`SCHEMA_VERSION = 10`) e persistito da **`src/lib/store.ts`**. Le regole che lo tengono coerente
+vivono in **`src/lib/service.ts`**, **`src/lib/domain.ts`**, **`src/lib/experiment.ts`**,
+**`src/lib/authz.ts`**. In produzione lo stesso schema è la base delle tabelle PostgreSQL (§14.7).
+
+### 14.1 Principi
+
+- **Documento unico versionato**: `DbState` è un oggetto con **24 collezioni**, `counters` e
+  `schema_version`. Cambio di versione ⇒ backup `data/db.json.bak-<timestamp>` e reset dal seed.
+- **Identificatori prefissati** (`newId('u'|'v'|'r'|'edge'|'cmp'|'vou'|'exp'|'badge'|'bk'|'acc'|'ch'|'ugc'|'evt'|'ntf')`):
+  il tipo dell'entità si legge dall'id, utile in demo e nei log.
+- **Date ISO 8601 UTC** su tutti i campi temporali; gli intervalli si confrontano come stringhe.
+- **Importi in euro, tipo numerico** (`amount_eur`, `budget_eur`, `discount_eur`): in produzione
+  vanno in centesimi interi (§14.7).
+- **Enum chiusi**: ruoli, tier, tipologie di campagna, stati di edge/voucher/accredito/notifica,
+  metriche degli esperimenti. Niente stringhe libere dove lo stato guida il comportamento.
+- **Nessuna cancellazione**: edge, voucher, accrediti e notifiche cambiano stato (audit trail).
+- **Relazioni per id** (nessuna join in demo): `*_id` verso `users`, `venues`, `recipes`,
+  `campaigns`, `referralEdges`, `experienceBookings`.
+
+### 14.2 Diagramma delle relazioni
+
+```
+User ──1:N──> ReferralEdge.referrer_id
+User ──1:N──> ReferralEdge.referred_id        ReferralEdge ──N:1──> Campaign
+User ──1:N──> RewardVoucher                    Campaign ──1:1──> CampaignExperiment (incorporato)
+User ──1:N──> Badge                            Campaign ──N:1──> User (referrer)
+User ──N:N──> Venue  (VenueMembership)         Campaign ──N:0..1──> Venue
+User ──1:N──> Notification                     RewardVoucher ──N:0..1──> Campaign
+User ──1:1──> NotificationSettings             RewardVoucher ──N:1──> User
+Venue ──1:N──> Recipe                          Recipe ──1:N──> Vote
+Venue ──1:N──> TableQr                         Recipe ──1:N──> UgcVariation
+Venue ──1:N──> TourismExperience               VariationChallenge ──1:N──> UgcVariation
+TourismExperience ──1:N──> ExperienceBooking   ExperienceBooking ──1:1──> EventAccreditation
+ExperienceBooking ──N:0..1──> ReferralEdge     Recipe ──1:N──> TechnicalEvaluation
+```
+
+### 14.3 Catalogo delle entità
+
+Volumi = seed demo del 13/12/2026.
+
+#### Identità, strutture e accessi
+
+| Entità (seed) | Campi principali | Relazioni | Vincoli |
+| --- | --- | --- | --- |
+| **User** (45) | `id`, `name`, `email`, `role` (8 valori), `referral_code`, `xp_points`, `status_tier`, `device_id`, `email_verified`, `created_at` | è referrer/invitato degli edge, titolare di voucher, badge, notifiche; membro di strutture | email e codice univoci; codice 8 caratteri Crockford; max 3 account per `device_id` |
+| **Venue** (6) | `id`, `owner_user_id`, `name`, `type`, `province`, `town`, `visibility_score`, `description` | ricette, esperienze, QR tavolo, campagne, appartenenze | provincia tra le 5 marchigiane; `visibility_score` 0-100 |
+| **VenueMembership** (8) | `id`, `user_id`, `venue_id`, `role` (`owner`/`manager`/`staff`), `granted_at` | unisce utenti e strutture ed è la fonte dei permessi | una sola appartenenza per coppia utente-struttura |
+| **VipInvitation** (1) | `id`, `sender_id`, `sender_kind`, `invitee_email`, `invitee_name`, `target_role`, `invite_token`, `status`, `venue_id`, `created_at` | invito nominativo verso Opinion Leader / Chef pro / critico | token firmato; stato `pending` → `accepted` |
+
+#### Catalogo, concorso e contenuti
+
+| Entità (seed) | Campi principali | Relazioni | Vincoli |
+| --- | --- | --- | --- |
+| **Recipe** (12) | `id`, `venue_id`, `title`, `province_origin`, `origin_town`, `mode` (`contest`/`menu_lab`), `story`, `ingredients[]`, `techniques[]`, `allergens[]`, `fuori_menu[]` | struttura proprietaria, voti, varianti, valutazioni | solo la struttura proprietaria crea le proprie ricette; almeno un ingrediente con produttore |
+| **Vote** (277) | `id`, `user_id`, `recipe_id`, `device_id`, `created_at` | utente, ricetta | un voto per utente e ricetta |
+| **UgcVariation** (3) | `id`, `base_recipe_id`, `author_user_id`, `title`, `modified_ingredients[]`, `modified_techniques[]`, `tasting_notes`, `media_urls[]`, `adopted_by_venue`, `challenge_id`, `likes`, `created_at` | ricetta base, autore, sfida | si partecipa solo a sfide aperte sulla ricetta corretta |
+| **VariationChallenge** (3) | `id`, `venue_id`, `recipe_id`, `title`, `brief`, `status` (`open`/`closed`), `deadline`, `winner_ugc_id`, `created_at` | struttura, ricetta, varianti | una sola sfida aperta per ricetta; solo la struttura la chiude |
+| **TechnicalEvaluation** (3) | `id`, `recipe_id`, `evaluator_id`, `criteria{territorial, raw_materials, technique, balance, innovation}`, `weighted_score`, `note`, `created_at` | ricetta, valutatore | pesi 25/25/20/15/15; valutatore accreditato |
+| **TimelineIngredient** (24) | `id`, `name`, `producer`, `certification`, `province`, `periodStart`, `periodEnd`, `rarity`, `note` | nessuna (catalogo storico) | `rarity` 1-3; anni 1900-2026 |
+
+#### Referral, campagne e premi
+
+| Entità (seed) | Campi principali | Relazioni | Vincoli |
+| --- | --- | --- | --- |
+| **ReferralEdge** (36) | `id`, `referrer_id`, `referred_id`, `depth_level` (1/2), `invited_role`, `status` (`pending`/`validated`), `impact_weight`, `token`, `created_at`, `validated_at`, `validation_source`, `method`, `claim_confirmed_at/by`, `converted_at`, `attributed_venue_id`, `campaign_id`, `experiment_variant` | due utenti, campagna, struttura di presenza, prenotazione convertita | referrer ≠ invitato; un solo edge validato in ingresso per utente; validazione solo con voto/UGC/invito VIP |
+| **Campaign** (5) | `id`, `code`, `name`, `kind` (5 tipologie), `referrer_user_id`, `venue_id`, `starts_at`, `ends_at`, `budget_eur`, `reward_cap`, `status`, `created_at`, `experiment` | referrer, struttura, edge e voucher che la citano | codice unico anche rispetto ai codici invito; `budget_eur > 0`; `reward_cap > 0`; inizio < fine |
+| **CampaignExperiment** (1, incorporato in `FESTA1`) | `id`, `status` (`running`/`paused`/`ended`), `split_b_pct` (5-95), `primary_metric` (`conversion_rate`/`revenue`/`reward_redemption`), `sample_goal`, `variants{A,B}` (`label`, `headline`, `welcome_pct` 5-30), `started_at`, `updated_at`, `ended_at`, `winner` | campagna | un solo esperimento non concluso per campagna; concluso non si modifica; testi 8-120 caratteri; campione ≥ 10 |
+| **RewardVoucher** (7) | `id`, `user_id`, `venue_id`, `reward_type` (3), `qr_token`, `status` (`issued`/`redeemed`/`expired`), `issued_at`, `expires_at`, `redeemed_at`, `used_on_booking_id`, `value_pct`, `campaign_id`, `experiment_variant` | utente, struttura, campagna, prenotazione | un solo premio di benvenuto per utente; TTL 60/90/180 giorni; consumo con `used_on_booking_id`; sconto ≤ budget residuo |
+| **Badge** (8) | `id`, `user_id`, `type` (`badge`/`impact_distinction`/`verifiable_certificate`), `code`, `label`, `metadata_json`, `verification_hash`, `issued_at` | utente | un badge per codice e utente; hash firmato verificabile |
+
+#### Esperienze, presenza e pagamenti
+
+| Entità (seed) | Campi principali | Relazioni | Vincoli |
+| --- | --- | --- | --- |
+| **TourismExperience** (5) | `id`, `venue_id`, `title`, `category` (1-5), `linked_recipe_ids[]`, `price_eur`, `description`, `capacity`, `booked` | struttura, ricette | `booked ≤ capacity` |
+| **ExperienceBooking** (4) | `id`, `user_id`, `experience_id`, `seats`, `status` (`booked`/`cancelled`), `created_at`, `referral_edge_id`, `attributed_referrer_id`, `amount_eur` | utente, esperienza, edge di attribuzione | posti disponibili; importo calcolato con un solo beneficio |
+| **EventAccreditation** (4) | `id`, `user_id`, `experience_id`, `booking_id`, `type` (`visitor`/`showcooking`/`popular_jury`/`vip_guest`), `status` (`issued`/`confirmed`/`checked_in`), `payment_method`, `payment_status`, `price_eur`, `discount_eur`, `amount_eur`, `qr_token`, `created_at`, `confirmed_at`, `paid_at` | prenotazione (uno per booking), esperienza, utente | emesso dal flusso di prenotazione; check-in solo con presenza confermata e pagamento registrato |
+| **TableQr** (0 nel seed) | `id`, `venue_id`, `recipe_id`, `label`, `token`, `created_at` | struttura, ricetta | token firmato; creato da owner/manager/staff |
+
+#### Comunicazione, misura e configurazione
+
+| Entità (seed) | Campi principali | Relazioni | Vincoli |
+| --- | --- | --- | --- |
+| **Notification** (4) | `id`, `user_id`, `kind` (8 tipi), `category` (4), `subject`, `body`, `email`, `status` (`queued`/`sent`/`suppressed`), `created_at`, `scheduled_at`, `sent_at`, `read_at`, `dedupe_key`, `meta` | utente | una sola notifica per utente e `dedupe_key` (idempotenza per evento) |
+| **NotificationSettings** (45) | `user_id`, `email_enabled`, `categories{referral, rewards, bookings, campaigns}` | utente | una riga per utente |
+| **MarketingEvent** (14) | `id`, `type` (21 tipi), `user_id`, `code`, `channel`, `at`, `meta` | nessuna FK: è un registro di audit | nessun dato personale nel `meta`; cap 5.000 eventi in memoria (FIFO) |
+| **SurveyResponse** (0) | `id`, `user_id`, `context` (`post_vote`/`post_booking`), `question`, `answer`, `created_at` | utente | contesto a due valori; nessun limite di risposte per utente |
+| **FeatureFlag** (4) | `key`, `enabled`, `variant`, `description` | — | set chiuso di quattro chiavi, aggiornate per chiave (nessuna creazione a runtime) |
+| **Counters** (3) | `vote`, `voucher`, `ugc` | — | contatori di telemetria, non fonte di verità |
+| **PressBooking** (0) | `id`, `user_id`, `venue_id`, `date`, `status`, `created_at` | utente, struttura | una richiesta per data e struttura |
+
+### 14.4 Invarianti applicate dal codice
+
+| Invariante | Dove | Test |
+| --- | --- | --- |
+| Email e codici invito unici; codice a 8 caratteri Crockford | `newReferralCode`, `registerWithReferral` | `referral`, `wave1` |
+| Referrer ≠ invitato; al massimo un edge validato in ingresso | `canRefer`, `claimReferral`, `hasIncomingEdge` | `referral`, `marketing` |
+| Validazione solo con voto/UGC (o invito VIP) e finestre 14/180 giorni | `markReferralValidated`, `claimReferral` | `referral`, `wave1` |
+| Un solo premio di benvenuto per utente; un solo beneficio per prenotazione (20% prima del 10%) | `grantWelcomeReward`, `resolveBookingBenefit` | `wave1`, `marketing` |
+| Premio non emesso se cap o budget della campagna sono esauriti; sconto ≤ budget residuo | `campaignRewardRoom`, `campaignBudgetUsed` | `wave2` |
+| Un solo esperimento non concluso per campagna; split 5-95, campione ≥ 10, testi 8-120, premio 5-30 | `startCampaignExperiment`, `updateCampaignExperiment` | `experiment` |
+| Assegnazione A/B deterministica: stessa chiave ⇒ stessa variante | `pickVariant` (`src/lib/experiment.ts`) | `experiment` |
+| Una sola esposizione per visitatore, con chiave hashata | `recordCampaignExperimentExposure` | `experiment` |
+| Una sola sfida aperta per ricetta; un badge per utente e codice | `createChallenge`, `issueBadge` | `challenges` |
+| Una sola notifica per utente e `dedupe_key` | `queueNotification` | `wave3` |
+| Permessi: owner/manager gestiscono, staff opera, admin è trasversale | `src/lib/authz.ts` | `authz` |
+
+### 14.5 Persistenza e ciclo di vita dello stato
+
+1. **Avvio**: `db()` carica `data/db.json`; se `schema_version` ≠ `SCHEMA_VERSION` fa un backup
+   `db.json.bak-<timestamp>` (max 5) e riparte dal seed.
+2. **Scrittura**: le API chiamano `persistSoon(state)` (debounce 300 ms) che serializza l'intero
+   documento con `writeFileSync` — **non atomico**, senza lock (§P0-5 della revisione).
+3. **Test**: `MARCHE_NO_PERSIST=1` disattiva la scrittura su file.
+4. **Reset demo**: `rm -f data/db.json*` e riavvio.
+5. **Limiti**: `marketingEvents` tagliato a 5.000 elementi; nessuna paginazione delle collezioni.
+
+### 14.6 Migrazione a PostgreSQL (mappatura)
+
+| Collezione JSON | Tabella | Chiave e vincoli | Indici consigliati |
+| --- | --- | --- | --- |
+| `users` | `users` | `id` PK, `email` UNIQUE (citext), `referral_code` UNIQUE char(8), `role`/`status_tier` enum | `(device_id)`, `(created_at)` |
+| `venues` | `venues` | `id` PK, `owner_user_id` FK, `province` enum | `(province)`, `(owner_user_id)` |
+| `venueMemberships` | `venue_memberships` | PK, UNIQUE(`user_id`,`venue_id`), `role` enum | `(venue_id)` |
+| `recipes` | `recipes` | PK, `venue_id` FK, `mode` enum, `ingredients`/`techniques`/`allergens` JSONB | `(venue_id)`, GIN su `ingredients` |
+| `votes` | `votes` | PK, UNIQUE(`user_id`,`recipe_id`) | `(recipe_id)` |
+| `referralEdges` | `referral_edges` | PK, FK referrer/referred, CHECK referrer ≠ referred, `token` UNIQUE | `(referrer_id)`, `(referred_id)`, `(campaign_id)`, `(status)` |
+| `campaigns` | `campaigns` | PK, `code` UNIQUE, CHECK `budget_eur > 0`, CHECK `starts_at < ends_at` | `(venue_id)`, `(status)` |
+| `campaigns[].experiment` | `campaign_experiments` | PK, `campaign_id` FK UNIQUE, CHECK `split_b_pct BETWEEN 5 AND 95` | `(status)` |
+| `vouchers` | `reward_vouchers` | PK, FK utente/struttura/campagna/prenotazione | UNIQUE parziale `(user_id) WHERE reward_type = 'welcome_10_percent'`; `(expires_at)` |
+| `badges` | `badges` | PK, UNIQUE(`user_id`,`code`) | `(user_id)` |
+| `experiences` / `experienceBookings` | `experiences` / `bookings` | FK struttura/ricetta; `seats > 0` | `(experience_id)`, `(referral_edge_id)` |
+| `accreditations` | `accreditations` | PK, `booking_id` UNIQUE, `qr_token` UNIQUE | `(status)`, `(payment_status)` |
+| `notifications` | `notifications` | PK, UNIQUE(`user_id`,`dedupe_key`), `category` enum | `(user_id, status)`, `(scheduled_at)` |
+| `notificationSettings` | `notification_settings` | `user_id` PK/FK, categorie JSONB | — |
+| `marketingEvents` | `marketing_events` | PK, `type` enum, `meta` JSONB | `(at)` BRIN, `(type, at)`, partizionamento mensile |
+| `surveys` / `flags` / `pressBookings` | `surveys` / `feature_flags` / `press_bookings` | PK, `key` UNIQUE per i flag | — |
+| `counters` | `counters` | `key` PK, `value` bigint | — |
+
+Regole di migrazione: importi in **centesimi interi** (`numeric(10,2)` solo in lettura), timestamp
+`timestamptz` in UTC, budget e cap aggiornati in transazione con `SELECT … FOR UPDATE` sulla
+campagna, esperimenti conclusi immutabili per trigger, `meta` e `criteria` in JSONB con schema
+validato da zod. La migrazione deve essere **versionata** (Prisma o SQL numerato) e accompagnata da
+un test di andata e ritorno sui dati reali: oggi il cambio di `schema_version` ricostruisce il seed
+(§P0-6).
+
+### 14.7 Dove vive lo schema nel codice
+
+| File | Ruolo |
+| --- | --- |
+| `src/lib/types.ts` | Definizione di `DbState` e di tutte le entità, enum e relazioni |
+| `src/lib/seed.ts` | `SCHEMA_VERSION` e dati demo coerenti (45 utenti, 36 edge, 5 campagne, esperimento A/B) |
+| `src/lib/store.ts` | Caricamento, persistenza, backup e reset su cambio schema |
+| `src/lib/domain.ts` | Invarianti pure: codici, token, tier, punteggi, finestre temporali |
+| `src/lib/service.ts` | Transizioni di stato: claim, validazione, premi, campagne, notifiche, esperimenti |
+| `src/lib/experiment.ts` | Assegnazione A/B deterministica e statistica del verdetto |
+| `src/lib/authz.ts` | Permessi per ruolo e appartenenza |
+| `src/app/api/**` | Superficie di accesso: validazione dell'input, autorizzazione, risposta |
+
