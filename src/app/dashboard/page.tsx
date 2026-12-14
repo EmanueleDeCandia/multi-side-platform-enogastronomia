@@ -146,8 +146,9 @@ export default function DashboardPage() {
     setAnalytics(a.analytics);
   };
 
+  // Solo le strutture che l'account gestisce: nessuna "prima struttura" di altri.
   useEffect(() => {
-    api<{ venues: Venue[] }>('/api/venues')
+    api<{ venues: Venue[] }>('/api/venues?mine=1')
       .then((d) => {
         setVenues(d.venues);
         if (d.venues.length) {
@@ -155,7 +156,7 @@ export default function DashboardPage() {
           load(d.venues[0].id);
         }
       })
-      .catch(() => {});
+      .catch((e: Error) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -312,6 +313,29 @@ export default function DashboardPage() {
   };
 
   const venue = venues.find((v) => v.id === venueId);
+
+  // Area riservata: chi non gestisce strutture non vede questa dashboard.
+  if (!error && venues.length === 0) {
+    return (
+      <section className="section">
+        <div className="wrap">
+          <div className="section-head">
+            <span className="tag">Area riservata</span>
+            <h2>Dashboard strutture</h2>
+            <p>
+              Questa dashboard è riservata a chi gestisce una struttura (owner o manager).
+              Il tuo account è un profilo partecipante: dal profilo puoi seguire referral,
+              premi e comunicazioni.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link className="btn primary" href="/profilo">Vai al tuo profilo</Link>
+            <Link className="btn" href="/referral">Hub referral</Link>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="section">

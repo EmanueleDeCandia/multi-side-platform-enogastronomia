@@ -13,7 +13,7 @@ con PostgreSQL + Redis (specifica §10.1).
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 148 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, wave2, wave3, client)
+npm test           # 159 test (dominio, referral, sfide, composer, itinerari, accrediti, marketing, wave1, wave2, wave3, authz, client)
 npm run typecheck
 npm run build
 ```
@@ -139,6 +139,19 @@ quando cap o budget sono esauriti.
 
 Codici seed: `TEATR0` (spettacolo), `FESTA1` (festival), `EVENT0` (evento ancillare),
 `CANT1N` (esperienza cantine), `A1BERG` (hotel partner).
+
+### Ruoli, appartenenze e aree riservate
+
+Ogni account ha un ruolo personale e, se lavora in struttura, una o più **appartenenze**
+(`VenueMembership`: `owner`, `manager`, `staff`). L'admin dell'organizzazione è trasversale.
+I permessi non si deducono dal "primo utente" o dall'essere registrati: passano da
+`src/lib/authz.ts` (`canManageVenue`, `canOperateVenue`, `accountContext`).
+
+- `/profilo` — solo dati dell'account (referral, premi, prenotazioni, comunicazioni) più il pannello "Accesso e permessi"; l'agenda admin compare solo per l'organizzazione.
+- `/dashboard` — solo le strutture che l'account gestisce (`/api/venues?mine=1`); lo staff di sala opera (QR, attribuzione, riscatto) ma non vede analitiche né campagne.
+- `/marketing` — riservata all'admin: metriche globali, campagne e budget.
+- `GET /api/auth/me` — identità e permessi per header e pagine; `GET /api/admin/overview` — aggregati di piattaforma solo admin.
+- I payload espongono `publicUser` (id, nome, ruolo, tier): mai email o `device_id` di altri utenti; gli inviti nominativi mostrano l'email mascherata alla struttura.
 
 ### Comunicazioni e lifecycle (Wave 3 marketing)
 

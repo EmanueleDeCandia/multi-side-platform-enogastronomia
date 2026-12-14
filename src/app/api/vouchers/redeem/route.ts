@@ -3,6 +3,7 @@ import { authUser, json } from '@/lib/api';
 import { redeemVoucher } from '@/lib/domain';
 import { clientIp, rateLimit, tooMany } from '@/lib/ratelimit';
 import { logEvent, queueNotification } from '@/lib/service';
+import { canOperateVenue, isAdmin } from '@/lib/authz';
 
 export async function POST(req: Request) {
   // MF-05: il riscatto è un'operazione della struttura, non del possessore del QR.
@@ -15,15 +16,16 @@ export async function POST(req: Request) {
   const state = db();
 
   // La struttura può essere indicata esplicitamente o dedotta dall'operatore.
-  const owned = state.venues.filter((v) => v.owner_user_id === user.id);
+  const owned = state.venues.filter((v) => canOperateVenue(state, user, v.id));
   const venue = body.venue_id
     ? state.venues.find((v) => v.id === body.venue_id)
     : owned.length === 1
       ? owned[0]
       : null;
   if (!venue) return json({ ok: false, error: 'struttura non indicata o non trovata' }, 400);
-  const isOwner = venue.owner_user_id === user.id || user.role === 'admin';
-  if (!isOwner) return json({ ok: false, error: 'riscatto riservato alla struttura aderente' }, 403);
+  if (!canOperateVenue(state, user, venue.id) && !isAdmin(user)) {
+    return json({ ok: false, error: 'riscatto riservato alla struttura aderente' }, 403);
+  }
 
   const result = redeemVoucher(state.vouchers, body.qr_token, venue.id);
   if (!result.ok) return json(result, 409);

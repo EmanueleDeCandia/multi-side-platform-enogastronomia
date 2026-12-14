@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { api } from '@/lib/client';
 import ReferralTracker from '@/components/ReferralTracker';
 import NotificationCenter from '@/components/NotificationCenter';
+import AccessPanel, { type AccountAccess } from '@/components/AccessPanel';
 import ClaimPanel from '@/components/ClaimPanel';
 import QrCode from '@/components/QrCode';
 import { TIER_LABELS } from '@/lib/labels';
@@ -60,6 +61,7 @@ interface ProfileData {
     created_at: string;
   }>;
   badges: Array<{ id: string; code: string; label: string; type: string; verification_hash: string }>;
+  access?: AccountAccess;
 }
 
 export default function ProfilePage() {
@@ -104,6 +106,34 @@ export default function ProfilePage() {
             Ruolo: <b>{user.role.replace('_', ' ')}</b> · Status:{' '}
             <b>{user.status_tier ? TIER_LABELS[user.status_tier] : 'Non ancora votante'}</b> · {user.xp_points} XP
           </p>
+        </div>
+
+        <div className="two-col" style={{ marginBottom: 16 }}>
+          <AccessPanel
+            access={
+              data.access ?? {
+                admin: false,
+                role: data.user.role,
+                venues: [],
+                capabilities: { globalMetrics: false, campaigns: [], venueDashboard: [], onsiteOperations: [] },
+              }
+            }
+          />
+          <div className="panel">
+            <div className="panel-head"><h3>La tua rete in numeri</h3></div>
+            <div className="panel-body">
+              <div className="kv">
+                <div><b>{stats.directValidated}</b><span>Inviti diretti validati</span></div>
+                <div><b>{stats.depth2Validated}</b><span>Secondo livello</span></div>
+                <div><b>{vouchers.length}</b><span>Premi nel portafoglio</span></div>
+                <div><b>{badges.length}</b><span>Badge</span></div>
+              </div>
+              <p className="t-meta" style={{ marginTop: 10 }}>
+                Il profilo mostra i tuoi dati. Le analitiche di piattaforma, le campagne e i budget
+                sono nell’area riservata all’organizzazione.
+              </p>
+            </div>
+          </div>
         </div>
 
         <div className="two-col">

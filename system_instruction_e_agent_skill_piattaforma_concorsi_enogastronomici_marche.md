@@ -131,6 +131,21 @@ Oltre ai premi tangibili (sconti e pernottamenti), il sistema rilascia asset dig
 - **Produzione**: il worker demo va sostituito da un job con provider email reale, retry con
   backoff, webhook di consegna, doppio opt-in e unsubscribe one-click.
 
+### 4.2-quinquies. Ruoli, appartenenze e visibilità dei dati
+
+- **Appartenenza esplicita**: un account partecipa come persona e, se lavora in una
+  struttura, tramite `VenueMembership` con ruolo `owner`, `manager` o `staff`. L'admin
+  dell'organizzazione è trasversale; nessun permesso deriva dall'essere "il primo utente".
+- **Regola di visibilità**: il profilo mostra esclusivamente i dati dell'account (rete
+  referral, premi, prenotazioni, comunicazioni). Analitiche di struttura, campagne, budget
+  e metriche globali vivono in aree riservate: la struttura vede le proprie, l'organizzazione
+  tutte, un partecipante nessuna.
+- **Payload minimi**: degli altri utenti si espongono solo id, nome, ruolo e livello; email e
+  identificatori di dispositivo non escono mai dalle API. Gli inviti nominativi mostrano
+  l'email mascherata a chi non è admin.
+- **Operatività di sala**: lo staff può creare QR da tavolo, attribuire in presenza e
+  riscattare premi, ma non vede PIN, analitiche o campagne, che restano a owner e manager.
+
 ### 4.3 Integrità, Anti-Frode e Tracciamento Grafo
 - Ogni invito genera un `referral_token` firmato crittograficamente.
 - La validazione dell'invito avviene esclusivamente quando l'invitato completa la registrazione verificata (OTP/Email) ed esprime un voto valido o pubblica un contenuto UGC.

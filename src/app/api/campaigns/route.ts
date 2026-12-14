@@ -1,6 +1,7 @@
 import { db, persistSoon } from '@/lib/store';
 import { authUser, json } from '@/lib/api';
 import { createCampaign, listCampaigns } from '@/lib/service';
+import { canManageVenue, isAdmin, managedVenues } from '@/lib/authz';
 import { clientIp, rateLimit, tooMany } from '@/lib/ratelimit';
 import type { CampaignKind } from '@/lib/types';
 
@@ -10,15 +11,16 @@ export async function GET(req: Request) {
   if (!user) return json({ ok: false, error: 'registrazione richiesta' }, 401);
   const url = new URL(req.url);
   const venueId = url.searchParams.get('venue_id');
-  const mine = url.searchParams.get('mine') === '1';
   const state = db();
-  return json({
-    ok: true,
-    campaigns: listCampaigns(state, {
-      venueId: mine ? null : venueId,
-      ownerId: mine ? user.id : null,
-    }),
-  });
+  const admin = isAdmin(user);
+  if (venueId && !admin && !canManageVenue(state, user, venueId)) {
+    return json({ ok: false, error: 'campagne riservate alla struttura' }, 403);
+  }
+  const visibleVenues = new Set(managedVenues(state, user).map((v) => v.id));
+  const rows = listCampaigns(state, venueId ? { venueId } : undefined).filter(
+    (c) => admin || (c.venue_id !== null && visibleVenues.has(c.venue_id)) || c.referrer?.id === user.id,
+  );
+  return json({ ok: true, campaigns: rows });
 }
 
 export async function POST(req: Request) {

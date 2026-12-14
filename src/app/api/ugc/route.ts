@@ -1,6 +1,7 @@
 import { db } from '@/lib/store';
 import { authUser, json } from '@/lib/api';
 import { createUgc } from '@/lib/service';
+import { publicUser } from '@/lib/authz';
 
 export async function GET(req: Request) {
   const state = db();
@@ -12,7 +13,7 @@ export async function GET(req: Request) {
     ok: true,
     variations: rows.map((u) => ({
       ...u,
-      author: state.users.find((x) => x.id === u.author_user_id) ?? null,
+      author: publicUser(state.users.find((x) => x.id === u.author_user_id)),
       base: state.recipes.find((r) => r.id === u.base_recipe_id) ?? null,
     })),
   });

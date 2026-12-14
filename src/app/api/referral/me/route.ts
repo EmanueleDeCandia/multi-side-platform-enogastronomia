@@ -8,10 +8,14 @@ export async function GET(req: Request) {
   const state = db();
   const graph = referralGraph(state, user.id);
   if (!graph) return json({ ok: false, error: 'utente non trovato' }, 404);
-  // Chiavi storiche mantenute per i componenti esistenti (tracker, profilo)
+  // Il payload contiene solo la proiezione pubblica degli altri utenti: per il
+  // titolare restano i propri dati, senza identificatori di dispositivo.
+  const { device_id: _device, ...self } = graph.user;
+  void _device;
   return json({
     ok: true,
     ...graph,
+    user: self,
     // Stato di attribuzione dell'utente: se assente, può ancora fare claim (MF-02)
     incomingReferral: graph.upline
       ? { referrer: graph.upline.referrer?.name ?? null, status: graph.upline.edge.status, since: graph.upline.edge.created_at }

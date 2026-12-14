@@ -11,9 +11,15 @@ interface MiniUser {
   status_tier: string | null;
 }
 
+interface Access {
+  admin: boolean;
+  capabilities: { globalMetrics: boolean; venueDashboard: string[] };
+}
+
 export default function Header() {
   const [users, setUsers] = useState<MiniUser[]>([]);
   const [current, setCurrent] = useState<string>('');
+  const [access, setAccess] = useState<Access | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -28,6 +34,9 @@ export default function Header() {
           setCurrent(d.users[0].id);
           setCurrentUserId(d.users[0].id);
         }
+        api<{ access: Access }>('/api/auth/me')
+          .then((me) => setAccess(me.access))
+          .catch(() => setAccess(null));
       } catch {
         setCurrent(id ?? '');
       }
@@ -54,9 +63,11 @@ export default function Header() {
           <Link href="/#esperienze">Esperienze</Link>
           <Link href="/referral">Referral</Link>
           <Link href="/kit">Kit</Link>
-          <Link href="/marketing">Marketing</Link>
+          {access?.capabilities.globalMetrics ? <Link href="/marketing">Marketing</Link> : null}
           <Link href="/stampa">Stampa &amp; Pro</Link>
-          <Link href="/dashboard">Dashboard Strutture</Link>
+          {access && (access.capabilities.venueDashboard.length > 0 || access.admin) ? (
+            <Link href="/dashboard">Dashboard Strutture</Link>
+          ) : null}
           <Link href="/lab">Lab</Link>
           <Link href="/profilo">Profilo</Link>
         </nav>

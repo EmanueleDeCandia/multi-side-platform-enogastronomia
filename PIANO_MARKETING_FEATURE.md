@@ -283,6 +283,11 @@ Sforzo: S ≤ 3 giorni · M ≤ 2 settimane · L > 2 settimane.
 **Regola di sequenziamento**: nessuna campagna a pagamento prima di W0 completata; nessun aumento
 del valore dei premi prima che MF-04 renda misurabile il ROI.
 
+> **Nota di modello (dopo W2)**: campagne e metriche sono aree dell'organizzazione. L'accesso
+> segue il modello delle appartenenze (`owner`, `manager`, `staff`): dashboard marketing solo
+> admin, campagne solo per le strutture gestite, dati personali esclusi dai payload.
+> Dettaglio in `STATO_IMPLEMENTAZIONE.md` §4-septies.
+
 ---
 
 ## 8. Metriche e modello di misura

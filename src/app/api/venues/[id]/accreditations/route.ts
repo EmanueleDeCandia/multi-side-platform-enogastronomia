@@ -1,6 +1,7 @@
 import { db } from '@/lib/store';
 import { authUser, json } from '@/lib/api';
 import { eventRoster } from '@/lib/service';
+import { canOperateVenue } from '@/lib/authz';
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
@@ -9,7 +10,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!venue) return json({ ok: false, error: 'struttura non trovata' }, 404);
   const user = authUser(req);
   if (!user) return json({ ok: false, error: 'registrazione richiesta' }, 401);
-  if (venue.owner_user_id !== user.id && user.role !== 'admin') {
+  if (!canOperateVenue(state, user, venue.id)) {
     return json({ ok: false, error: 'roster riservato alla struttura organizzatrice' }, 403);
   }
   // Tutti gli eventi e le esperienze prenotabili: ogni prenotazione ha un QR

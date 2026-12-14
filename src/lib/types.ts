@@ -152,6 +152,17 @@ export interface ReferralEdge {
   campaign_id: string | null;
 }
 
+/** MF-admin: appartenenza di un account a una struttura (owner, manager, staff). */
+export type VenueMemberRole = 'owner' | 'manager' | 'staff';
+
+export interface VenueMembership {
+  id: string;
+  user_id: string;
+  venue_id: string;
+  role: VenueMemberRole;
+  granted_at: string;
+}
+
 /** Sfida di Variazione lanciata da una struttura su una propria ricetta (§3.2). */
 export interface VariationChallenge {
   id: string;
@@ -401,6 +412,7 @@ export interface DbState {
   schema_version: number;
   users: User[];
   venues: Venue[];
+  venueMemberships: VenueMembership[];
   recipes: Recipe[];
   votes: Vote[];
   referralEdges: ReferralEdge[];

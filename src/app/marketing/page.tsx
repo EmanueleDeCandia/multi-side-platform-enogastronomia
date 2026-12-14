@@ -128,11 +128,25 @@ export default function MarketingPage() {
   }, [data]);
 
   if (error) {
+    const reserved = /riservat|organizzazione/i.test(error);
     return (
       <section className="section">
         <div className="wrap">
-          <div className="notice err">{error}</div>
-          <Link className="btn primary" href="/iscriviti">Registrati per vedere le metriche</Link>
+          <div className="section-head">
+            <span className="tag">{reserved ? 'Area riservata' : 'Accesso'}</span>
+            <h2>Dashboard marketing</h2>
+            <p>
+              {reserved
+                ? 'Funnel, fatturato attribuito e budget delle campagne sono riservati all’organizzazione. Le strutture vedono i propri numeri nella dashboard struttura; gli utenti vedono le proprie metriche nel profilo.'
+                : 'Per vedere le metriche serve un account.'}
+            </p>
+          </div>
+          {!reserved ? <div className="notice err">{error}</div> : null}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link className="btn primary" href="/profilo">Vai al tuo profilo</Link>
+            <Link className="btn" href="/referral">Hub referral</Link>
+            {!reserved ? <Link className="btn" href="/iscriviti">Registrati</Link> : null}
+          </div>
         </div>
       </section>
     );

@@ -57,6 +57,16 @@ import {
   xpForAction,
 } from './domain';
 import { db, persistSoon } from './store';
+import {
+  accountContext,
+  canManageVenue,
+  canOperateVenue,
+  isAdmin,
+  maskEmail,
+  publicUser,
+  type AccountContext,
+  type PublicUser,
+} from './authz';
 
 export function usersById(state: DbState): Map<string, User> {
   return new Map(state.users.map((u) => [u.id, u]));
@@ -1195,7 +1205,7 @@ export function staffAttribution(
   const venue = state.venues.find((v) => v.id === venueId);
   if (!venue) return { ok: false as const, reason: 'struttura non trovata' };
   const actor = state.users.find((u) => u.id === actorId);
-  if (!actor || (venue.owner_user_id !== actor.id && actor.role !== 'admin')) {
+  if (!actor || !canOperateVenue(state, actor, venue.id)) {
     return { ok: false as const, reason: 'attribuzione riservata alla struttura' };
   }
   if (normalizeReferralCode(pin) !== dailyPin(venueId)) {
@@ -1252,8 +1262,8 @@ export function venueDailyPin(state: DbState, venueId: string, actorId: string) 
   const venue = state.venues.find((v) => v.id === venueId);
   if (!venue) return { ok: false as const, reason: 'struttura non trovata' };
   const actor = state.users.find((u) => u.id === actorId);
-  if (!actor || (venue.owner_user_id !== actor.id && actor.role !== 'admin')) {
-    return { ok: false as const, reason: 'PIN visibile solo alla struttura' };
+  if (!actor || !canManageVenue(state, actor, venue.id)) {
+    return { ok: false as const, reason: 'PIN visibile solo a chi gestisce la struttura' };
   }
   return { ok: true as const, pin: dailyPin(venueId), date: new Date().toISOString().slice(0, 10) };
 }
@@ -1598,14 +1608,15 @@ export function venueAnalytics(state: DbState, venueId: string) {
 // ── Referral hub: grafo tracciato, KPI, classifica, certificati ──────────────
 
 export interface ReferralGraphPayload {
+  /** Account del titolare: unico utente con i propri dati completi. */
   user: User;
   stats: ReturnType<typeof computeReferralStats>;
   kpis: ReturnType<typeof referralKpis>;
   progress: ReturnType<typeof tierProgress>;
   hasVote: boolean;
-  upline: { referrer: User | null; edge: ReferralEdge } | null;
+  upline: { referrer: PublicUser | null; edge: ReferralEdge } | null;
   tree: ReturnType<typeof buildReferralTree>;
-  edges: Array<ReferralEdge & { referred: User | null; referrer: User | null }>;
+  edges: Array<ReferralEdge & { referred: PublicUser | null; referrer: PublicUser | null }>;
   vouchers: RewardVoucher[];
   badges: Badge[];
   attribution: ReturnType<typeof attributedRevenue>;
@@ -1613,6 +1624,8 @@ export interface ReferralGraphPayload {
   referralCode: string;
   referralLink: string;
   inviteLink: string;
+  /** Cosa può fare questo account: admin, strutture gestite, operazioni di sala. */
+  access: AccountContext;
 }
 
 export function referralGraph(state: DbState, userId: string): ReferralGraphPayload | null {
@@ -1628,8 +1641,9 @@ export function referralGraph(state: DbState, userId: string): ReferralGraphPayl
     .filter((e) => mine.includes(e) || (downlineIds.has(e.referrer_id) && e.depth_level === 2))
     .map((e) => ({
       ...e,
-      referred: byId.get(e.referred_id) ?? null,
-      referrer: byId.get(e.referrer_id) ?? null,
+      // Privacy: solo la proiezione pubblica degli altri utenti, mai email o device.
+      referred: publicUser(byId.get(e.referred_id)),
+      referrer: publicUser(byId.get(e.referrer_id)),
     }));
 
   return {
@@ -1638,7 +1652,10 @@ export function referralGraph(state: DbState, userId: string): ReferralGraphPayl
     kpis: referralKpis(user.id, state.referralEdges),
     progress: tierProgress(stats, hasVote),
     hasVote,
-    upline: findUpline(user.id, state.referralEdges, byId),
+    upline: (() => {
+      const up = findUpline(user.id, state.referralEdges, byId);
+      return up ? { edge: up.edge, referrer: publicUser(up.referrer) } : null;
+    })(),
     tree: buildReferralTree(user.id, state.referralEdges, byId),
     edges,
     vouchers: state.vouchers.filter((v) => v.user_id === user.id),
@@ -1649,6 +1666,7 @@ export function referralGraph(state: DbState, userId: string): ReferralGraphPayl
     referralCode: user.referral_code,
     referralLink: `/iscriviti?ref=${user.referral_code}`,
     inviteLink: `/invito/${user.referral_code}`,
+    access: accountContext(state, user),
   };
 }
 
@@ -1823,6 +1841,27 @@ export function marketingMetrics(state: DbState) {
   };
 }
 
+/** Panoramica di piattaforma: solo admin, nessun dato personale. */
+export function adminOverview(state: DbState) {
+  const revenue = state.experienceBookings
+    .filter((b) => b.status === 'booked')
+    .reduce((a, b) => a + b.amount_eur, 0);
+  return {
+    users: state.users.length,
+    voters: state.users.filter((u) => u.status_tier).length,
+    venues: state.venues.length,
+    activeVenues: state.venueMemberships.length,
+    recipes: state.recipes.length,
+    votes: state.votes.length,
+    campaigns: state.campaigns.length,
+    activeCampaigns: state.campaigns.filter((c) => campaignAcceptsInvites(c)).length,
+    bookings: state.experienceBookings.filter((b) => b.status === 'booked').length,
+    gmv: Math.round(revenue * 100) / 100,
+    notificationsQueued: state.notifications.filter((n) => n.status === 'queued').length,
+    pendingClaims: state.referralEdges.filter((e) => e.method === 'claim' && !e.claim_confirmed_at).length,
+  };
+}
+
 /** Attribuzione personale: prenotazioni e fatturato generati dal referrer (MF-04). */
 export function attributedRevenue(state: DbState, userId: string) {
   const bookings = state.experienceBookings.filter(
@@ -1906,8 +1945,8 @@ export function createChallenge(
   if (!venue) return { ok: false, reason: 'struttura non trovata' };
   const actor = state.users.find((u) => u.id === input.actorId);
   if (!actor) return { ok: false, reason: 'utente non trovato' };
-  if (venue.owner_user_id !== actor.id && actor.role !== 'admin') {
-    return { ok: false, reason: 'solo la struttura proprietaria può lanciare la sfida' };
+  if (!canManageVenue(state, actor, venue.id)) {
+    return { ok: false, reason: 'solo chi gestisce la struttura può lanciare la sfida' };
   }
   const recipe = state.recipes.find((r) => r.id === input.recipeId);
   if (!recipe || recipe.venue_id !== input.venueId) {

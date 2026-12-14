@@ -9,7 +9,7 @@ import { signToken, newId } from './domain';
 const NOW = '2025-11-01T10:00:00.000Z';
 
 /** Versione dello schema: se cambia, data/db.json viene rigenerato dal seed. */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 function user(partial: Partial<User> & Pick<User, 'id' | 'name' | 'email' | 'role'>): User {
   return {
@@ -170,6 +170,33 @@ export function buildSeed(): DbState {
     { id: 'v_urbino', owner_user_id: 'u_prochef', name: 'Ristorante Liberati', type: 'restaurant' as const, province: 'PU' as const, town: 'Urbino', visibility_score: 79, description: 'Alta cucina rinascimentale tra tartufo nero e Casciotta d\u2019Urbino DOP.' },
     { id: 'v_campofilone', owner_user_id: 'u_ristoratore', name: 'Agriturismo La Macchia', type: 'agriturismo' as const, province: 'FM' as const, town: 'Campofilone', visibility_score: 61, description: 'Agriturismo tra i filari, maccheroncini IGP e ragù di Marchigiana.' },
     { id: 'v_offida', owner_user_id: 'u_hotel', name: 'Relais Offida', type: 'hotel' as const, province: 'AP' as const, town: 'Offida', visibility_score: 66, description: 'Relais nel cuore di Offida, chichì ripieno e frustingo piceno.' },
+  ];
+
+  // Modello admin/utenti: appartenenze esplicite alle strutture (owner, manager, staff).
+  const venueMemberships: DbState['venueMemberships'] = [
+    ...venues.map((v) => ({
+      id: `mem_${v.id}_owner`,
+      user_id: v.owner_user_id,
+      venue_id: v.id,
+      role: 'owner' as const,
+      granted_at: NOW,
+    })),
+    {
+      // esempio operativo: una votante lavora al tavolo dell'Osteria Bellini
+      id: 'mem_v_bellini_staff',
+      user_id: 'u_votante',
+      venue_id: 'v_bellini',
+      role: 'staff' as const,
+      granted_at: NOW,
+    },
+    {
+      // esempio manager: il Community Chef gestisce il Menu Lab dell'agriturismo
+      id: 'mem_v_campofilone_manager',
+      user_id: 'u_chef',
+      venue_id: 'v_campofilone',
+      role: 'manager' as const,
+      granted_at: NOW,
+    },
   ];
 
   const recipes: Recipe[] = [
@@ -647,6 +674,7 @@ export function buildSeed(): DbState {
     schema_version: SCHEMA_VERSION,
     users: allUsers,
     venues,
+    venueMemberships,
     recipes,
     votes,
     referralEdges,

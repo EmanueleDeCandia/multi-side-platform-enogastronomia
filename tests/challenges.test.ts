@@ -41,7 +41,7 @@ describe('1) Lancio della sfida', () => {
     assert.equal(res.challenge?.venue_id, 'v_treia');
   });
 
-  it('rifiuta la sfida se l’attore non è la struttura proprietaria', () => {
+  it('rifiuta la sfida se l’attore non gestisce la struttura', () => {
     const state = buildSeed();
     const res = createChallenge(state, {
       venueId: 'v_treia',
@@ -52,7 +52,7 @@ describe('1) Lancio della sfida', () => {
       actorId: 'u_votante',
     });
     assert.equal(res.ok, false);
-    assert.match(res.reason ?? '', /proprietaria/);
+    assert.match(res.reason ?? '', /gestisce la struttura/);
   });
 
   it('rifiuta la sfida su una ricetta di un’altra struttura', () => {

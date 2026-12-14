@@ -327,6 +327,33 @@ webhook di consegna, doppio opt-in e unsubscribe one-click.
 
 ---
 
+## 4-septies. Modello admin/utenti e autorizzazioni (audit e correzione)
+
+**Esito dell'audit: non era un solo errore di permessi, mancava il modello.** Il profilo
+non mostrava "tutto" per un unico difetto: (a) il modello dati non aveva appartenenze alle
+strutture né uno scope per account — l'owner era ricavato da `venue.owner_user_id` e
+l'admin era solo una stringa di ruolo; (b) alcune API di lettura non applicavano alcun
+controllo (analitiche struttura, QR tavolo, elenco inviti VIP) e le metriche globali erano
+aperte a ogni account autenticato; (c) i payload incorporavano l'intero oggetto `User`
+degli altri utenti, con email e `device_id`.
+
+| Intervento | Dettaglio |
+| --- | --- |
+| Modello | Nuova entità `VenueMembership` (`owner`, `manager`, `staff`) nel seed per tutte le strutture, con esempi reali (staff di sala, manager di Menu Lab); `SCHEMA_VERSION` 9 |
+| Autorizzazioni | Nuovo modulo `src/lib/authz.ts`: `isAdmin`, `membershipFor`, `canManageVenue` (owner/manager/admin), `canOperateVenue` (anche staff), `canViewGlobalMetrics`, `managedVenues`, `accessibleVenues`, `accountContext` |
+| Payload | `publicUser` (solo id, nome, ruolo, tier) in grafo referral e UGC; il titolare riceve i propri dati senza `device_id`; `maskEmail` per gli inviti nominativi visti dalla struttura |
+| API serrate | `/api/referral/metrics` (solo admin), `/api/venues/[id]/analytics` (auth + owner/manager), `/api/venues/[id]/qr` (auth + struttura), `/api/venues/[id]/accreditations`, `/api/invites/vip` GET/POST (scope + email mascherata), `/api/campaigns` (solo campagne delle strutture gestite), `/api/vouchers/redeem`, PIN e attribuzione staff (membership), sfide (owner/manager) |
+| Nuove API | `GET /api/auth/me` (identità + permessi per header), `GET /api/admin/overview` (solo admin, aggregati senza dati personali), `GET /api/venues?mine=1` |
+| UI | Profilo con pannello "Accesso e permessi" e agenda admin riservata; dashboard struttura solo sulle proprie strutture con avviso "area riservata"; marketing con vista riservata; header che mostra Marketing e Dashboard solo a chi ha i permessi |
+
+Prove live: analytics anonimo 401, utente normale 403, owner 200; metriche utente 403, admin
+200; QR creato solo dall'owner (201), rifiutato a un utente normale (403); inviti VIP 401 da
+anonimo, email mascherata alla struttura, completa solo all'admin; `venues?mine=1` risponde
+`[v_bellini]` a una staff, tre strutture a un owner, sei all'admin; `referral/me` non contiene
+più email o `device_id` di altri utenti. Test: **159** totali (11 nuovi in `tests/authz.test.ts`).
+
+---
+
 ## 5-bis. Idoneità alla produzione
 
 La revisione tecnica completa è in [`REVISIONE_PRODUZIONE.md`](REVISIONE_PRODUZIONE.md).
